@@ -58,7 +58,7 @@ class ReviewEditor extends CustomEditor {
 
 	override render(width: number): string[] {
 		const lines = this.frame.render(width);
-		if (lines.length < 2) return lines;
+		if (lines.length < 2) return [...lines];
 		const keys = this.keys.getKeys("app.interrupt").join("/").replaceAll("escape", "esc") || "esc";
 		const hint = clip(msg.ui.editorHint(keys), width, "end", "");
 		return [lines[0], `\x1b[2m${hint}\x1b[22m`, lines[lines.length - 1]];

@@ -335,7 +335,7 @@ export class WorkerView implements Component, Focusable {
 		return [...header, ...shown, ...queued, this.topLine(width, worker, state), this.inputLine(width), this.bottomLine(width, worker)];
 	}
 
-	private body(width: number): { lines: string[]; animating: boolean } {
+	private body(width: number): { lines: readonly string[]; animating: boolean } {
 		const record = this.record;
 		if (!record) return { lines: [this.theme.fg("warning", ` ${this.failure ?? ""}`)], animating: false };
 		const { nodes, animatingAt } = projectProcessGroups(record.mirror.chat.children, this.env(record));
