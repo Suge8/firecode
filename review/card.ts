@@ -88,7 +88,7 @@ class ReviewCard implements Component {
 		this.card = card;
 	}
 
-	render(width: number): string[] {
+	render(width: number): readonly string[] {
 		try {
 			return (this.card ?? this.fallback).render(Math.max(1, width));
 		} catch {

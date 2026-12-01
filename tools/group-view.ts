@@ -170,7 +170,7 @@ class ToolItem implements Component {
 		private readonly toggle: (row: ToolRow) => void,
 	) {}
 	invalidate(): void {}
-	render(width: number): string[] {
+	render(width: number): readonly string[] {
 		const data = toolFacts(this.row);
 		if (!data.expanded) {
 			const renderer = actionLine(data.callRendererComponent) ?? compactLine(data, this.ui.theme);
@@ -197,10 +197,11 @@ class UserBar implements Component {
 	invalidate(): void {
 		this.message.invalidate();
 	}
-	render(width: number): string[] {
+	render(width: number): readonly string[] {
 		if (width <= 2) return this.message.render(width);
 		const bar = paint(HEAT_COLORS.orange, "▌");
-		const lines = this.message.render(width - 1);
+		// 宿主缓存这份行数组、下一帧原样复用，先复制再裁。
+		const lines = [...this.message.render(width - 1)];
 		// 宿主上下各留一行背景内边距：去掉，竖条从第一行正文开始、到最后一行正文结束（主会话与子代理视图同一组件）。
 		// 去掉的内边距行上若带 OSC 133 语义标记，挪到相邻正文行的行首：行中的 133;A 会被终端当 fresh-line 执行 CR+LF，留下残影。
 		const blank = (line: string | undefined) => line !== undefined && !stripVTControlCharacters(line).trim();
