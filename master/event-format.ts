@@ -97,6 +97,14 @@ export const masterEvent = {
 	masterResume: (reason: string) => notice(msg.event.masterResume, msg.event.masterResumeBody(clip(oneLine(reason), FAILURE_WIDTH))),
 };
 
+/**
+ * 唤醒消息末尾的一句：此刻还有谁落定后会再叫醒指挥官（在跑的子代理名，review 为真再加本会话的审查），都没有就照实说没有。
+ * 指挥官据此分清这一条回复是中途的还是收尾的，不靠自己从记录里数。
+ */
+export function stillRunning(workers: readonly string[], review: boolean): string {
+	return workers.length || review ? msg.event.stillRunning(workers, review) : msg.event.noneRunning;
+}
+
 /** 落定类正文末尾追加 Worker 本次运行耗时（子代理会话写下的轮记录给出）；没有记录或非落定事件不追加，不用别处的计时冒充。 */
 export function withElapsed(event: MasterEvent, { run, task }: { run?: number; task?: number }): string {
 	const parts = [

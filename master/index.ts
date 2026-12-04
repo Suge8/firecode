@@ -74,6 +74,7 @@ export function registerMaster(pi: ExtensionAPI, pool: InProcessSessionPool, sta
 		publishRoster,
 		// 事件末尾的“当前任务”耗时是给指挥官的时间信号；起点只取 busy.ts。
 		sessionSince: () => busyView(pi).since,
+		reviewPending: () => busyView(pi).review?.()?.last === false,
 	};
 	let runtime: MasterRuntime | undefined;
 	let activity: ReturnType<typeof mountActivity> | undefined;

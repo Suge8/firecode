@@ -105,7 +105,7 @@ interface SummaryPromptInput {
 	material: string;
 }
 
-/** 质量裁决终态后投给执行模型的总结回合提示：人话收尾；通过与顾问叫停只许总结，轮数用尽先修末轮发现（不复审）。 */
+/** 质量裁决终态后投给执行模型的总结回合提示：人话收尾；通过时先做完留到审查落定后的事（被审的代码不再改），顾问叫停只许总结，轮数用尽先修末轮发现（不复审）。 */
 export function buildSummaryPrompt(input: SummaryPromptInput): string {
 	const omitted = input.material.length - SUMMARY_MATERIAL_LIMIT;
 	const material = omitted > 0

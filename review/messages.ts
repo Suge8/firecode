@@ -90,9 +90,9 @@ const enRepair = (after: string) =>
 	`Treat the review feedback as hypotheses to verify, not facts: verify against current files, test/check output and session constraints. When feedback is valid, fix every valid finding, fixing root causes not symptoms and other occurrences of the same root cause, and verify end-to-end that issues are truly resolved${after}; avoid unrelated refactors, abstractions, dependency or style changes. When feedback is not valid, do not apply it and explain why (files, command output, or constraints). Judge the items under “Suggestions (non-blocking)” yourself: fix the small ones that sit in what this session changed (not only its latest round); leave hardening the request did not ask for, style, and anything unrelated to this task for the wrap-up. Items under “Needs a decision” are not findings to fix this round: settle and act on the ones the evidence settles without overriding the requester's own words; leave the ones that would override them, or whose premise was disproved, for the requester in the wrap-up.`;
 
 const zhWrapUp = (lead: string, first: string, close = "只做总结：不改代码、不运行工具，直接以最终回复结束本回合。") =>
-	`${lead}用人话收尾，不分编号小节，裁决项之外不超过 6 行：先${first}；再列出你认为值得处理的建议（至多 3 条，每条一行附理由；能用 lint 规则、类型约束或脚本检查挡住再犯的模式算在内，写明做成哪种检查），其余不提；最后逐条列出仍要需求方拍板的「需裁决」事项，每条写两种做法各自的后果与你的推荐，已由你定下的一行说定了什么、凭什么。没有的部分省略。${close}`;
+	`${lead}这条回复里交代这场审查，这部分用人话、不分编号小节，裁决项之外不超过 6 行：先${first}；再列出你认为值得处理的建议（至多 3 条，每条一行附理由；能用 lint 规则、类型约束或脚本检查挡住再犯的模式算在内，写明做成哪种检查），其余不提；最后逐条列出仍要需求方拍板的「需裁决」事项，每条写两种做法各自的后果与你的推荐，已由你定下的一行说定了什么、凭什么。没有的部分省略。${close}`;
 const enWrapUp = (lead: string, first: string, close = "Summary only: do not change code or run tools; end this turn with the final reply.") =>
-	`${lead}Wrap up in plain language, without numbered sections, in at most 6 lines besides the decision items: first ${first}; then list the suggestions you recommend addressing (at most 3, one line each with the reason; a pattern a lint rule, a type constraint or a scripted check could stop from recurring counts — say which kind of check), and leave the rest out; finally list each "Needs a decision" item the requester still has to settle, with the consequences of each option and your recommendation, and give one line to each item you settled yourself: what you chose and why. Omit any part that is empty. ${close}`;
+	`${lead}In this reply, cover this review in plain language, without numbered sections; that part takes at most 6 lines besides the decision items: first ${first}; then list the suggestions you recommend addressing (at most 3, one line each with the reason; a pattern a lint rule, a type constraint or a scripted check could stop from recurring counts — say which kind of check), and leave the rest out; finally list each "Needs a decision" item the requester still has to settle, with the consequences of each option and your recommendation, and give one line to each item you settled yourself: what you chose and why. Omit any part that is empty. ${close}`.trimEnd();
 
 export const msg = defineMessages({
 	zh: {
@@ -183,7 +183,12 @@ export const msg = defineMessages({
 			materialTruncated: (omitted: number) => `[材料截断：省略 ${omitted} 字]`,
 			materialLabel: { passed: "末轮审查结论：", max_rounds: "末轮未通过的发现：", advisor_stop: "顾问裁决：" },
 			summaryInstruction: {
-				passed: (rounds: number) => zhWrapUp(`对抗审查已通过（共 ${rounds} 轮）。`, "用一两句说修了什么、凭什么通过"),
+				passed: (rounds: number) =>
+					zhWrapUp(
+						`对抗审查已通过（共 ${rounds} 轮），到此落定，审查不会再叫醒你。留到审查落定之后的事（如合并）现在做完，被审的代码不再改。`,
+						"用一两句说修了什么、凭什么通过",
+						"",
+					),
 				max_rounds: (rounds: number) =>
 					zhWrapUp(
 						`对抗审查在 ${rounds} 轮内未能通过，轮数已用完：这是最后一次修复，修完不再复审。${zhRepair("")}修完后`,
@@ -318,7 +323,12 @@ export const msg = defineMessages({
 			materialTruncated: (omitted: number) => `[material truncated: ${omitted} characters omitted]`,
 			materialLabel: { passed: "Final review verdict:", max_rounds: "Final round findings:", advisor_stop: "Advisor ruling:" },
 			summaryInstruction: {
-				passed: (rounds: number) => enWrapUp(`The adversarial review passed after ${rounds} round(s). `, "one or two sentences on what you fixed and why it passed"),
+				passed: (rounds: number) =>
+					enWrapUp(
+						`The adversarial review passed after ${rounds} round(s) and is settled; it will not wake you again. Do now whatever was left until the review settled (merging, for one), and do not change the reviewed code any more. `,
+						"one or two sentences on what you fixed and why it passed",
+						"",
+					),
 				max_rounds: (rounds: number) =>
 					enWrapUp(
 						`The adversarial review did not pass within ${rounds} round(s) and the rounds are used up: this is the last repair, and it will not be reviewed again. ${enRepair("")} After the repair: `,

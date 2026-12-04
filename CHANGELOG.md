@@ -6,8 +6,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- In a long task the commander's last reply stands on its own: it answers the original request and restates the risks, changes of approach, undone items and open decisions that earlier replies mentioned, instead of referring back to them. While subagents or a review are still running, each reply opens with what still needs your decision.
+- Every subagent result that wakes the commander ends with a line naming what is still running and will wake it again, or saying that nothing is.
 - The commander leaves merging until `self_review` settles. Before, it could merge first and receive the findings afterwards, when only a follow-up change could fix them.
 - The `subagents` tool description states the Worker name format (starts with a lowercase letter; lowercase letters, digits, `-` and `_` only), so a `start` with another kind of name, such as one in Chinese, no longer fails on the first try.
+
+### Fixed
+
+- After a review passes, the commander does what it left until the review settled, such as merging, in that same turn. Before, the wrap-up prompt forbade running tools, so it reported the merge as left for a next turn that nothing would start.
 
 ## [1.16.0] - 2026-11-18
 

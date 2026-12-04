@@ -1,6 +1,8 @@
 /**
  * 事件发件箱：落定事件先以 pending entry 写进主会话，再经 deliver.ts 投递，成功后写 ack；reload 重投差集。
  * 同一节拍内的落定合并成一条消息。只管持久化与投递：正文（含耗时）与是否只告知由运行时定好再交来，发件箱不读档案与子代理会话。
+ * 唤醒指挥官的批次在交给 deliver 的那一刻向运行时要一句“还有谁会再叫醒你”，接在最后一个信封的正文末尾：它说的是送达时的池，
+ * 不随事件持久化，重投时重新要。
  * 在飞子代理数由运行时汇总（runtime.ts 的 inFlight），这里只报哪些子代理的唤醒事件还在队列或投递中：归零只发生在事件进入指挥官的回合之后
  * （deliver 的回执，见 deliver.ts）。
  */
@@ -11,12 +13,13 @@ import { delayUntil, type Timing } from "../timing.js";
 import { MASTER_EVENT_TYPE, masterEvent } from "./event-format.js";
 import { msg } from "./messages.js";
 
-/** 发件箱要的外部依赖：宿主接口、主会话、时限，以及队列变化的通知（在飞数据此重发布）。 */
+/** 发件箱要的外部依赖：宿主接口、主会话、时限、队列变化的通知（在飞数据此重发布），以及唤醒批次末尾的那句“还有谁会再叫醒你”。 */
 export interface OutboxHost {
 	pi: ExtensionAPI;
 	ctx: ExtensionContext;
 	timing: Timing;
 	changed(): void;
+	stillRunning(): string;
 }
 
 const PENDING_EVENT_TYPE = "firecode-master-pending-event";
@@ -172,13 +175,16 @@ export class Outbox {
 		if (!this.queued.length) return;
 		const batch = this.queued.splice(0);
 		for (const event of batch) this.delivering.add(event);
+		const wakes = batch.some((event) => !event.inform);
+		const bodies = batch.map((event) => event.content);
+		if (wakes) bodies[bodies.length - 1] += `\n${host.stillRunning()}`;
 		const envelope = {
 			customType: MASTER_EVENT_TYPE,
-			content: batch.map((event) => wrapEnvelope("firecode_master_event", event.content)).join("\n\n"),
+			content: bodies.map((body) => wrapEnvelope("firecode_master_event", body)).join("\n\n"),
 		};
-		const sent = batch.every((event) => event.inform)
-			? (async () => inform(host.pi, envelope))()
-			: deliver(host.pi, host.ctx, envelope, this.closing.signal);
+		const sent = wakes
+			? deliver(host.pi, host.ctx, envelope, this.closing.signal)
+			: (async () => inform(host.pi, envelope))();
 		sent.then(() => {
 			if (this.closed) return;
 			this.failures = 0;
