@@ -8,7 +8,7 @@ import type { ModelChain } from "../config.js";
 import { HEAT_COLORS, paint } from "../flame.js";
 import type { ReviewRoundProgress } from "../review/outcome.js";
 import { roundFromEntry } from "../round.js";
-import { withElapsed, type MasterEvent } from "./event-format.js";
+import { stillRunning, withElapsed, type MasterEvent } from "./event-format.js";
 import { msg } from "./messages.js";
 import { Outbox } from "./outbox.js";
 import type { ActivityFacts, SettledFact, WorkerFacts } from "./phase.js";
@@ -44,6 +44,8 @@ export interface MasterSetup {
 	publishRoster(workers: SubagentInfo[]): void;
 	/** 本段会话进行中的起点（busy.ts 的 since，与上边框计时同一事实）；歇下时为 undefined。 */
 	sessionSince(): number | undefined;
+	/** 本会话的审查之后还会不会叫醒指挥官（排队、在审、等修复）；总结回合已是它的最后一次，不算。 */
+	reviewPending(): boolean;
 }
 
 interface CurrentTool {
@@ -115,7 +117,13 @@ export class MasterRuntime {
 
 	/** roles：这次会话核对过的角色表（roles.ts）。 */
 	constructor(readonly setup: MasterSetup, readonly ctx: ExtensionContext, readonly roles: Roles) {
-		this.outbox = new Outbox({ pi: setup.pi, ctx, timing: setup.pool.timing, changed: () => this.schedulePublish() });
+		this.outbox = new Outbox({
+			pi: setup.pi,
+			ctx,
+			timing: setup.pool.timing,
+			changed: () => this.schedulePublish(),
+			stillRunning: () => stillRunning(this.running(), setup.reviewPending()),
+		});
 		if (setup.progress)
 			this.progress = new ProgressLines(setup.progress, {
 				complete: (chain, context, options) => setup.pool.complete(chain, context, options),
@@ -269,12 +277,14 @@ export class MasterRuntime {
 		return this.outbox.enqueue(this.withElapsed(produced, worker), worker, informOnly);
 	}
 
+	/** 指挥官在等的 working/reviewing（视图起的运行它不在等）。 */
+	private running(): string[] {
+		return this.store.workers.filter((worker) => worker.status !== "idle" && worker.origin !== "view").map((worker) => worker.name);
+	}
+
 	/** 在飞 = 指挥官在等的 working/reviewing，加上唤醒事件还在队列或投递中的子代理。 */
 	inFlight(): number {
-		const names = this.outbox.awaited();
-		for (const worker of this.store.workers)
-			if (worker.status !== "idle" && worker.origin !== "view") names.add(worker.name);
-		return names.size;
+		return new Set([...this.outbox.awaited(), ...this.running()]).size;
 	}
 
 	/**

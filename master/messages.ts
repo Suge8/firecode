@@ -77,6 +77,9 @@ export const msg = defineMessages({
 				`模型链暂时都不可用，${clock}（约 ${wait}后）自动续跑${review ? "审查" : ""}，期间不需要你处理，也不必 send 继续；要改派或放弃照常 send / kill。`,
 			pausedReason: (reason: string) => `原因：${reason}`,
 			masterResume: "指挥官 续跑",
+			stillRunning: (workers: readonly string[], review: boolean) =>
+				`还在跑、落定后会叫醒你的：${[...(workers.length ? [`子代理 ${workers.join("、")}`] : []), ...(review ? ["本会话的审查"] : [])].join("；")}。`,
+			noneRunning: "没有还在跑的子代理或审查了。",
 			masterResumeBody: (reason: string) => `你上一回合因瞬时故障中断（${reason}），那一回合里收到的子代理事件还没处理；现已恢复，接着处理。`,
 		},
 		outbox: {
@@ -249,6 +252,9 @@ export const msg = defineMessages({
 				`Every model in the chain is temporarily unavailable; the ${review ? "review" : "run"} resumes automatically at ${clock} (in about ${wait}). Nothing to do meanwhile, and no need to send a resume; to redirect or drop it, send or kill as usual.`,
 			pausedReason: (reason: string) => `Reason: ${reason}`,
 			masterResume: "Master resume",
+			stillRunning: (workers: readonly string[], review: boolean) =>
+				`Still running, and will wake you when settled: ${[...(workers.length ? [`${plural(workers.length, "Worker", "Workers")} ${workers.join(", ")}`] : []), ...(review ? ["this session's review"] : [])].join("; ")}.`,
+			noneRunning: "No Worker or review is running any more.",
 			masterResumeBody: (reason: string) => `Your last turn was cut off by a transient failure (${reason}); the Worker events it received are still unhandled. The failure has cleared; carry on with them.`,
 		},
 		outbox: {

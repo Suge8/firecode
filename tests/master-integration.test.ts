@@ -699,20 +699,30 @@ test("review 命令因配置问题拒绝启动时，拒绝原因原样回到指�
 
 const CLOCK = Date.UTC(2030, 0, 1);
 const at = (seconds: number) => setSystemTime(new Date(CLOCK + seconds * 1_000));
-const elapsedTail = (content: string) => content.split("\n").at(-2);
+/** 信封正文最后两行：耗时，与“还有谁会再叫醒你”。 */
+const tailOf = (content: string) => content.split("\n").slice(-3, -1);
 /** 信封正文第一行：给人看的“<名字> <结果词>”标题。 */
 const titleOf = (content: string) => content.split("\n")[1];
 
-test("事件末尾给指挥官时间信号：落定事件带 Worker 本次运行与当前任务（会话进行中起点，与上边框同一事实）", async () => {
+test("事件末尾给指挥官两个信号：Worker 本次运行与当前任务的耗时（会话进行中起点，与上边框同一事实），以及送达那一刻还有谁会再叫醒它", async () => {
 	const harness = await setup();
 	at(0);
 	await harness.emit("agent_start", {});
 	at(20);
-	faux.setResponses([() => { at(85); return fauxAssistantMessage("完成"); }]);
-	const delivered = new Promise<void>((resolve) => { harness.onMessage = () => resolve(); });
+	const later = Promise.withResolvers<void>();
+	faux.setResponses([
+		() => { at(85); return fauxAssistantMessage("完成"); },
+		async () => { await later.promise; return fauxAssistantMessage("也完成"); },
+	]);
+	let delivered = new Promise<void>((resolve) => { harness.onMessage = () => resolve(); });
 	await harness.execute({ action: "start", worker: "clock", prompt: "开始", role: "工程师" });
+	await harness.execute({ action: "start", worker: "slow", prompt: "开始", role: "工程师" });
 	await delivered;
-	expect(elapsedTail(harness.messages.at(-1).message.content as string)).toBe("耗时：本次运行 1m5s · 当前任务 1m25s");
+	expect(tailOf(harness.messages.at(-1).message.content as string)).toEqual(["耗时：本次运行 1m5s · 当前任务 1m25s", "还在跑、落定后会叫醒你的：子代理 slow。"]);
+	delivered = new Promise<void>((resolve) => { harness.onMessage = () => resolve(); });
+	later.resolve();
+	await delivered;
+	expect(tailOf(harness.messages.at(-1).message.content as string).at(-1)).toBe("没有还在跑的子代理或审查了。");
 });
 
 test("crash 恢复只重投 pending 减 ack 的差集", async () => {
@@ -727,7 +737,7 @@ test("crash 恢复只重投 pending 减 ack 的差集", async () => {
 	await delivered;
 	await Bun.sleep(0);
 	expect(harness.messages.map((entry) => entry.message.content)).toEqual([
-		"<firecode_master_event>\n未确认结果\n</firecode_master_event>",
+		"<firecode_master_event>\n未确认结果\n没有还在跑的子代理或审查了。\n</firecode_master_event>",
 	]);
 	expect(harness.appended).toEqual([["firecode-master-event-ack", { ids: ["e1"] }]]);
 });
