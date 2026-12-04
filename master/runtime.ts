@@ -44,7 +44,7 @@ export interface MasterSetup {
 	publishRoster(workers: SubagentInfo[]): void;
 	/** 本段会话进行中的起点（busy.ts 的 since，与上边框计时同一事实）；歇下时为 undefined。 */
 	sessionSince(): number | undefined;
-	/** 本会话的审查之后还会不会叫醒指挥官（排队、在审、等修复）；总结回合已是它的最后一次，不算。 */
+	/** 本会话的审查之后还会不会叫醒指挥官（排队、在审、等修复）；它的最后一个回合已在跑就不算。 */
 	reviewPending(): boolean;
 }
 

@@ -385,7 +385,10 @@ export class Run {
 		if (!stage) return undefined;
 		const results = state.phase === "reviewing" ? resultsOf(state.slots) : [];
 		const count = (status: string) => results.filter((result) => result.status === status).length;
-		return { stage, round: state.round, passed: count("passed"), blocked: count("failed"), total: state.phase === "reviewing" ? state.slots.length : 0 };
+		return {
+			stage, round: state.round, passed: count("passed"), blocked: count("failed"), total: state.phase === "reviewing" ? state.slots.length : 0,
+			last: state.phase === "summarizing",
+		};
 	}
 
 	/** UI 投影：终端标题 + esc 接管，全部从当前状态派生；审查进度经占用频道由输入框外壳显示。 */

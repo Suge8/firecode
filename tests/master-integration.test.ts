@@ -719,10 +719,21 @@ test("事件末尾给指挥官两个信号：Worker 本次运行与当前任务�
 	await harness.execute({ action: "start", worker: "slow", prompt: "开始", role: "工程师" });
 	await delivered;
 	expect(tailOf(harness.messages.at(-1).message.content as string)).toEqual(["耗时：本次运行 1m5s · 当前任务 1m25s", "还在跑、落定后会叫醒你的：子代理 slow。"]);
+	// 本会话的审查轮数用完、最后一个修复回合在跑：它不会再叫醒指挥官，不算还在跑。
+	const review = { stage: "fixing", round: 2, passed: 0, blocked: 0, total: 0, last: true };
+	harness.pi.events.emit("firecode:review", { active: true, progress: () => review });
 	delivered = new Promise<void>((resolve) => { harness.onMessage = () => resolve(); });
 	later.resolve();
 	await delivered;
 	expect(tailOf(harness.messages.at(-1).message.content as string).at(-1)).toBe("没有还在跑的子代理或审查了。");
+	// 还在等修复后的复审：会再叫醒。
+	review.last = false;
+	faux.setResponses([fauxAssistantMessage("第三个")]);
+	delivered = new Promise<void>((resolve) => { harness.onMessage = () => resolve(); });
+	await harness.execute({ action: "start", worker: "third", prompt: "开始", role: "工程师" });
+	await delivered;
+	expect(tailOf(harness.messages.at(-1).message.content as string).at(-1)).toBe("还在跑、落定后会叫醒你的：本会话的审查。");
+	harness.pi.events.emit("firecode:review", { active: false });
 });
 
 test("crash 恢复只重投 pending 减 ack 的差集", async () => {

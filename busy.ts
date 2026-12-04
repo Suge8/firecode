@@ -33,6 +33,8 @@ export interface ReviewProgress {
 	passed: number;
 	blocked: number;
 	total: number;
+	/** 审查给执行模型的最后一个回合（总结相，含轮数用完时先修再总结的那一回合）：这之后审查不再唤醒它。 */
+	last: boolean;
 }
 
 export type OccupancyPayload =
