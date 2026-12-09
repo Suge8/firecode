@@ -208,7 +208,7 @@ export function registerGoal(pi: ExtensionAPI, accept?: Accept): { focusNote(ctx
 		if (goal?.status !== "active") return undefined;
 		const view = busyView(pi);
 		// 子代理在飞或审查在跑：它们的结果会叫醒会话，这里不续跑；等待不算空转。
-		const waiting = view.inFlight > 0 || view.review !== undefined;
+		const waiting = view.waiting !== undefined;
 		const next: Goal = { ...flushed(goal), idleRuns: ran ? 0 : waiting ? goal.idleRuns : goal.idleRuns + 1 };
 		ran = false;
 		const state = (data: Goal): SessionBoundaryDraft => ({ type: "custom", customType: GOAL_ENTRY, data });

@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Other extensions in the same Pi process can tell that a session is still in progress after the commander's turn has ended: the `firecode:waiting` event channel reports what the session is waiting for, as `{ on: "workers" | "review" | null }`, and only when that changes. CuePad reads it to show a session whose delivery is under review as working, where it used to show it as finished and ring.
+
 ### Changed
 
 - In a long task the commander's last reply stands on its own: it answers the original request and restates the risks, changes of approach, undone items and open decisions that earlier replies mentioned, instead of referring back to them. While subagents or a review are still running, each reply opens with what still needs your decision.
