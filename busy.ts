@@ -3,7 +3,8 @@
  * 指挥官回合结束不等于歇下：回合结束后仍有子代理在飞、审查在跑，会话照旧进行中。
  * Master 是在飞子代理数的唯一发布者；轮记录器、上边框、本轮摘要与指挥官事件的耗时都经 watchBusy / busyView 读同一个事实并消费同一个歇下边沿。
  * 本段进行中的起点也只在这里记：首次变忙那一刻起，中途的人类输入与结果唤醒都不重置，歇下边沿报告整段时长（终态与均速的测量归 round.ts）。
- * 两个输入频道（在飞子代理数、审查占用）的名字与 payload 只在本文件定义，各有唯一发布者；读者一律经 watchBusy，不另订阅频道。
+ * 两个输入频道（在飞子代理数、审查占用）的名字与 payload 只在本文件定义，各有唯一发布者；本扩展里的读者一律经 watchBusy，不另订阅频道。
+ * 别的扩展读 WAITING_CHANNEL：本文件是它的唯一发布者。
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { processShared } from "./process-shared.js";
@@ -41,17 +42,31 @@ export type OccupancyPayload =
 	| { active: true; progress: () => ReviewProgress | undefined }
 	| { active: false };
 
+/**
+ * 给同进程里其他扩展（如 CuePad 桥）读的稳定接口：指挥官回合之外会话还在等什么，不在等是 null；变了才发。
+ * 回合本身（agent_start → agent_settled）各扩展从宿主事件自己看得到，这里不重复：回合在跑或这里不是 null，就是会话进行中。
+ * 读者只认这一个频道，不订阅上面两个输入频道、不自己拼；以后多出一种要等的，读者把不认识的值当作还在进行。
+ */
+export const WAITING_CHANNEL = "firecode:waiting";
+/** 子代理在飞与审查都在时报子代理：名册（master/roster.ts）里看得到是谁。 */
+export type Waiting = "workers" | "review";
+export interface WaitingPayload {
+	on: Waiting | null;
+}
+
 export interface BusyView {
 	agentRunning: boolean;
 	inFlight: number;
 	/** 主会话 /fire-review 进行中（含修复与总结回合之间的等待）时的进度访问器，否则 undefined：审查算会话进行中，审查时长计入这一段。 */
 	review: (() => ReviewProgress | undefined) | undefined;
-	/** 会话进行中 = 指挥官回合在跑 || 有子代理在飞 || 主会话审查进行中。 */
+	/** 指挥官回合之外在等的：它们的结果会叫醒会话。 */
+	waiting: Waiting | undefined;
+	/** 会话进行中 = 指挥官回合在跑 || 回合之外还在等。 */
 	busy: boolean;
 	/** 本段进行中的起点（Date.now）；当且仅当 busy 时存在。 */
 	since?: number;
 }
-export const IDLE: BusyView = { agentRunning: false, inFlight: 0, review: undefined, busy: false };
+export const IDLE: BusyView = { agentRunning: false, inFlight: 0, review: undefined, waiting: undefined, busy: false };
 
 interface BusyHandlers {
 	/** 任一来源变化后调用（含歇下那一次，先于 onSettled）。 */
@@ -105,16 +120,22 @@ function installBusy(pi: ExtensionAPI, hub: Hub): void {
 	let review: BusyView["review"];
 	/** 本段起点；有值即进行中。 */
 	let since: number | undefined;
+	let published: Waiting | undefined;
 	let closed = false;
 	const update = (teardown = false) => {
 		if (closed) return;
 		const now = Date.now();
-		const busy = agentRunning || inFlight > 0 || review !== undefined;
+		const waiting: Waiting | undefined = inFlight > 0 ? "workers" : review ? "review" : undefined;
+		const busy = agentRunning || waiting !== undefined;
 		if (busy && since === undefined) since = now;
 		const started = since;
 		if (!busy) since = undefined;
-		const view: BusyView = { agentRunning, inFlight, review, busy, since };
+		const view: BusyView = { agentRunning, inFlight, review, waiting, busy, since };
 		hub.view = view;
+		if (waiting !== published) {
+			published = waiting;
+			pi.events.emit(WAITING_CHANNEL, { on: waiting ?? null } satisfies WaitingPayload);
+		}
 		for (const subscriber of hub.subscribers) subscriber.onChange?.(view);
 		if (busy || started === undefined || teardown) return;
 		for (const subscriber of hub.subscribers) subscriber.onSettled?.(now - started);

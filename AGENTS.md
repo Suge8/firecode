@@ -13,7 +13,7 @@ pi 扩展。入口 `index.ts` 按 `config.features` 逐个调 `registerX(pi)`；
 
 - 主会话里发给模型的消息只经 `deliver.ts`（开回合、句缝上车、只告知、回合结束前原地续跑各有一个入口）；纯展示记录用宿主 CustomEntry。
 - 系统提示注入写进 `before_agent_start` 的 `systemPromptOptions.sections`，不返回 `systemPrompt`：返回值会让宿主整段替换系统提示，任何一段变化都重写整个已缓存前缀。
-- 进程内事件频道各只有一个定义处和一个发布者（`busy.ts`、`round.ts`、`master/roster.ts`），读者用它们导出的读法，不自己订阅。
+- 进程内事件频道各只有一个定义处和一个发布者（`busy.ts`、`round.ts`、`master/roster.ts`），读者用它们导出的读法，不自己订阅。给别的扩展（CuePad 桥）读的只有两个：`firecode:waiting`（`busy.ts`）与 `firecode:subagents`（`master/roster.ts`），改它们的名字或 payload 要连读者一起改。
 - 读宿主私有字段只在 `tools/host.ts`。
 - 配置有问题时，对应功能拒绝启动或整节不生效，不回退默认模型：回退会拿用户没配的模型真实发起调用。只读 Pi Agent 目录下的那一份运行配置，不读项目级配置。
 - 默认快捷键避开宿主的全部默认键位（宿主不分上下文逐键比对，`tests/config-seam.test.ts` 守）。宿主已有键位的动作挂它的编辑器动作，不注册快捷键。
