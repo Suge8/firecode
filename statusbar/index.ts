@@ -131,10 +131,11 @@ class Shell {
 	}
 }
 
-/** 进行中的那个词：主会话审查期间（等结论、修复、总结）一律由审查进度说明，不另写词；否则指挥官在跑是“处理中”，再否则是在等子代理。 */
+/** 进行中的那个词：主会话审查期间（等结论、修复、总结）一律由审查进度说明，不另写词；否则指挥官在跑是“处理中”，再否则是在等子代理，没有在飞子代理就只剩指挥官等补唤醒（“等待续跑”）。 */
 function activityWord(busy: BusyView): string {
 	if (busy.review) return "";
-	return busy.agentRunning ? msg.working : msg.waitingWorkers(busy.inFlight);
+	if (busy.agentRunning) return msg.working;
+	return busy.inFlight > 0 ? msg.waitingWorkers(busy.inFlight) : msg.waitingResume;
 }
 
 /** 审查进度的退让档：`审查 第2轮 1/3 · 1 阻断` → 丢阻断数 → 丢票数或阶段，“审查 第N轮”留到最后；字形始终在。 */

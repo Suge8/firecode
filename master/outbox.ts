@@ -3,8 +3,8 @@
  * 同一节拍内的落定合并成一条消息。只管持久化与投递：正文（含耗时）与是否只告知由运行时定好再交来，发件箱不读档案与子代理会话。
  * 唤醒指挥官的批次在交给 deliver 的那一刻向运行时要一句“还有谁会再叫醒你”，接在最后一个信封的正文末尾：它说的是送达时的池，
  * 不随事件持久化，重投时重新要。
- * 在飞子代理数由运行时汇总（runtime.ts 的 inFlight），这里只报哪些子代理的唤醒事件还在队列或投递中：归零只发生在事件进入指挥官的回合之后
- * （deliver 的回执，见 deliver.ts）。
+ * 在飞子代理数由运行时汇总（runtime.ts 的 inFlight），这里只报哪些子代理的唤醒事件还在队列或投递中，以及有没有一次待补的唤醒（resuming）：
+ * 归零只发生在事件进入指挥官的回合之后（deliver 的回执，见 deliver.ts）。
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { deliver, inform, wrapEnvelope } from "../deliver.js";
@@ -54,6 +54,9 @@ export class Outbox {
 	private resumeTimer?: NodeJS.Timeout;
 	/** 连续几次补唤醒的回合仍以瞬时失败收场：冷却阶梯的序号；一次正常收尾归零。 */
 	private resumeFailures = 0;
+	private resumePending = false;
+	/** 补唤醒判定的序号：每次判定（setResuming）加一；补唤醒送达时序号没变才放掉 resuming，迟到的回执不盖过之后的判定。 */
+	private resumeJudged = 0;
 
 	constructor(private readonly host: OutboxHost) {}
 
@@ -96,6 +99,18 @@ export class Outbox {
 		return names;
 	}
 
+	/** 有一次补唤醒在等（判定成立、等冷却或投递中，到它进入回合为止）：结果一定会来，与在飞子代理一样算会话还在等。 */
+	get resuming(): boolean {
+		return this.resumePending;
+	}
+
+	private setResuming(pending: boolean): void {
+		this.resumeJudged++;
+		if (this.resumePending === pending) return;
+		this.resumePending = pending;
+		this.host.changed();
+	}
+
 	close(): void {
 		clearTimeout(this.flushTimer);
 		clearTimeout(this.resumeTimer);
@@ -111,12 +126,21 @@ export class Outbox {
 		clearTimeout(this.resumeTimer);
 		this.resumeTimer = undefined;
 		const reason = strandedFailure(this.host.ctx);
+		this.setResuming(reason !== undefined);
 		if (reason === undefined) {
 			this.resumeFailures = 0;
 			return;
 		}
 		this.resumeFailures++;
 		this.wakeAt(retryAt(reason, this.resumeFailures, this.host.timing.cooldownMs), reason);
+	}
+
+	/**
+	 * 回合落定之前（agent_before_settle）先判一次：歇下边沿在 agent_settled 里先于 resumeIfStranded 触发（busy.ts 的处理器注册在前），
+	 * 这一回合若会留下待补的唤醒，要在落定之前就算在等，否则先闪出一次歇下。最终判定与计时仍归 resumeIfStranded。
+	 */
+	expectResume(): void {
+		if (strandedFailure(this.host.ctx) !== undefined) this.setResuming(true);
 	}
 
 	/** 到 at 补唤醒：at 可能远超计时上限，提前触发就按同一个 at 重挂（不重算 retryAt，“N 分钟后重置”会随之后移）。 */
@@ -127,9 +151,12 @@ export class Outbox {
 			if (this.closed) return;
 			if (Date.now() < at) return this.wakeAt(at, reason);
 			// 忙着就不补：那个回合落定时会再判一次。
-			if (!host.ctx.isIdle() || strandedFailure(host.ctx) === undefined) return;
+			if (!host.ctx.isIdle() || strandedFailure(host.ctx) === undefined) return this.setResuming(false);
 			const content = wrapEnvelope("firecode_master_event", masterEvent.masterResume(reason).body);
-			deliver(host.pi, host.ctx, { customType: MASTER_EVENT_TYPE, content }, this.closing.signal).catch((error) => {
+			const judged = this.resumeJudged;
+			deliver(host.pi, host.ctx, { customType: MASTER_EVENT_TYPE, content }, this.closing.signal).then(() => {
+				if (!this.closed && judged === this.resumeJudged) this.setResuming(false);
+			}, (error) => {
 				if (this.closed) return;
 				host.ctx.ui.notify(msg.outbox.deliverFailed(String(error)), "warning");
 				this.resumeIfStranded();

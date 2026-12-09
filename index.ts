@@ -54,6 +54,13 @@ export function registerFirecode(
 	const { config, problems, featuresBroken } = loadConfig();
 	const reviewEnabled = config.features.review !== false;
 	// 轮记录不属于任何可关的功能：每个会话（含子代理）都写，界面、Master 耗时与子代理视图都只读它。
+	// 这一行是全部宿主事件顺序的锚点：同一事件的处理器按注册顺序跑，它先登记轮记录自己的 agent_settled，再经 watchBusy 装上忙闲状态机（busy.ts）。
+	// 挪动它或把别的注册提到它前面不会报错，只会静默出错。依赖它的：
+	// - busy.ts 的 busyView：状态机最先安装，其余功能拉取时一个事件都没漏；
+	// - round.ts：轮记录先拿到 aborted，歇下边沿才写得出“已中断”；
+	// - goal/index.ts：歇下边沿先于 /goal 自己的 agent_settled，被中止的回合从轮记录读终态；
+	// - master/outbox.ts 的 expectResume：歇下边沿先于 Master 的 resumeIfStranded，所以待补唤醒要在 agent_before_settle 就算上；
+	// - review 注册在最后（见下）：总结回合 agent_settled 时忙闲状态机先把回合置为不在跑，审查再放占用，firecode:waiting 的先后保证靠它。
 	registerRoundRecorder(pi);
 	registerTruncatedWriteGuard(pi);
 	registerSleepGuard(pi);

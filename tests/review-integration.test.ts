@@ -235,19 +235,27 @@ describe("/fire-review", () => {
 		expect(sessionManager.entries).toContainEqual(expect.objectContaining({ customType: "firecode-review-refusal" }));
 	});
 
-	test("a passing review hands the executor a summary turn and ends as passed for the Master", async () => {
+	test("a passing review hands the executor a summary turn and ends as passed for the Master; firecode:waiting reports the review until the summary turn settles", async () => {
 		const { registerReview, readCheckpoint } = await loadReviewWithVerdict(PASS_VERDICT);
 		const sessionManager = makeSessionManager();
 		const { pi, registered } = makePi(sessionManager);
+		// 与入口一致：会话进行中的状态机先于 review 安装。
+		const { watchBusy } = await loadFirecodeModule("busy.ts") as typeof import("../busy.js");
+		const timeline: string[] = [];
+		watchBusy(pi as never, { onSettled: () => timeline.push("settled") });
+		pi.events.on("firecode:waiting", (data: { on: string | null }) => timeline.push(`waiting:${data.on}`));
 		registerReview(pi);
 		const ctx = makeCtx(sessionManager);
 		ctx.cwd = tmpdir();
 		await fireReview(registered).handler("", ctx);
 		await until(() => registered.delivered.length > 0);
 		await startTurn(registered, ctx);
+		expect(timeline).toEqual(["waiting:review"]);
 		await registered.fire("agent_settled", { aborted: false }, ctx);
 		await until(() => readCheckpoint({ sessionManager })?.phase === "settled");
 		expect(await outcomeOf(sessionManager)).toMatchObject({ status: "passed", rounds: 1 });
+		// 占用在总结回合落定时才放：null 与歇下边沿同一时刻，中间没有“回合不在跑、也不在等”的空档。
+		expect(timeline).toEqual(["waiting:review", "waiting:null", "settled"]);
 		expect(ctx.editors.length).toBeGreaterThan(0);
 		expect(ctx.editors.at(-1)).toBeUndefined();
 	}, 20_000);

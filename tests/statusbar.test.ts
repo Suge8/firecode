@@ -126,6 +126,17 @@ test("主回合歇下后子代理仍在飞：上边框不定格，全部落定�
 	expect(top()).toContain("✓");
 });
 
+test("指挥官回合瞬时失败后等补唤醒：上边框说“等待续跑”，不报成在等子代理", async () => {
+	const { fake, ctx, start, top } = await mount();
+	start();
+	fake.fire("agent_start", {}, ctx);
+	fake.pi.events.emit("firecode:workers", { inFlight: 0, resuming: true });
+	fake.fire("agent_end", { messages: [] }, ctx);
+	fake.fire("agent_settled", {}, ctx);
+	expect(top()).toContain("等待续跑");
+	expect(top()).not.toContain("子代理");
+});
+
 /** 改名键是 \x12，输入框按 answers 依次应答。 */
 async function renameHost(answers: Array<string | undefined>, initialName?: string) {
 	let sessionName = initialName;

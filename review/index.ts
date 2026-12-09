@@ -15,7 +15,7 @@ import { CheckpointWriter, readCheckpoint, recordRefusal, sealCheckpoint } from 
 import { msg } from "./messages.js";
 import { sessionLabel } from "./ui.js";
 import { errorText, Run, type RunHost } from "./run.js";
-import { CANCEL_REVIEW_ARG } from "./outcome.js";
+import { CANCEL_REVIEW_ARG, REVIEW_COMMAND } from "./outcome.js";
 import { initialState, isActive } from "./state.js";
 
 export interface ReviewOptions {
@@ -53,7 +53,7 @@ export function registerReview(pi: ExtensionAPI, pool: InProcessSessionPool, { e
 		},
 	};
 
-	pi.registerCommand("fire-review", {
+	pi.registerCommand(REVIEW_COMMAND, {
 		description: msg.command.description,
 		// 取消不依赖配置能否解析：配置坏掉时也要能停掉已在跑的审查。
 		handler: async (args, ctx) => {

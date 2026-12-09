@@ -97,24 +97,3 @@ test("Esc 中断按宿主落定时给的中断标记判定：工具执行中被�
 	h.agentSettled();
 	expect(h.last.outcome).toBe("error");
 });
-
-test("firecode:waiting 报回合之外还在等什么，给别的扩展读：变了才发，子代理与审查都在时报子代理，都没了报 null", async () => {
-	const fake = fakePi();
-	const { busyView } = await loadFirecodeModule("busy.ts") as { busyView(pi: unknown): { waiting?: string } };
-	busyView(fake.pi);
-	const waits = () => fake.emitted.filter(([channel]) => channel === "firecode:waiting").map(([, payload]) => payload.on);
-	const review = (active: boolean) => fake.pi.events.emit("firecode:review", active ? { active, progress: () => undefined } : { active });
-	const workers = (inFlight: number) => fake.pi.events.emit("firecode:workers", { inFlight });
-
-	await fake.fire("agent_start", {}, { isIdle: () => true });
-	await fake.fire("agent_settled", {}, { isIdle: () => true });
-	expect(waits()).toEqual([]);
-
-	review(true);
-	workers(2);
-	workers(1);
-	workers(0);
-	review(false);
-	expect(waits()).toEqual(["review", "workers", "review", null]);
-	expect(busyView(fake.pi).waiting).toBeUndefined();
-});

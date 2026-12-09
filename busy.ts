@@ -1,5 +1,5 @@
 /**
- * “会话进行中”的单一事实：指挥官回合在跑 || 有子代理在飞（定义见 master/outbox.ts）|| 主会话 /fire-review 进行中（review 的占用频道）。
+ * “会话进行中”的单一事实：指挥官回合在跑 || 有子代理在飞（定义见 master/runtime.ts 的 inFlight）|| 主会话 /fire-review 进行中（review 的占用频道）。
  * 指挥官回合结束不等于歇下：回合结束后仍有子代理在飞、审查在跑，会话照旧进行中。
  * Master 是在飞子代理数的唯一发布者；轮记录器、上边框、本轮摘要与指挥官事件的耗时都经 watchBusy / busyView 读同一个事实并消费同一个歇下边沿。
  * 本段进行中的起点也只在这里记：首次变忙那一刻起，中途的人类输入与结果唤醒都不重置，歇下边沿报告整段时长（终态与均速的测量归 round.ts）。
@@ -9,10 +9,14 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { processShared } from "./process-shared.js";
 
-/** 进程内事件总线：在飞子代理数变化时发布 `{ inFlight }`，激活/停用同步。 */
+/**
+ * 进程内事件总线：在飞数或待补唤醒变化时发布，激活/停用同步。在飞数 = 指挥官在等结果的子代理（含暂停待续跑的），见 master/runtime.ts 的 inFlight。
+ */
 export const WORKERS_CHANNEL = "firecode:workers";
 export interface WorkersPayload {
 	inFlight: number;
+	/** 指挥官回合瞬时失败、收到的事件没处理完，正等补唤醒（master/outbox.ts 的 resuming）：不是子代理，但同样算在等。 */
+	resuming?: true;
 	/** Master 停用遗弃在飞子代理：归零只结束本段，不是歇下。 */
 	teardown?: true;
 }
@@ -46,6 +50,14 @@ export type OccupancyPayload =
  * 给同进程里其他扩展（如 CuePad 桥）读的稳定接口：指挥官回合之外会话还在等什么，不在等是 null；变了才发。
  * 回合本身（agent_start → agent_settled）各扩展从宿主事件自己看得到，这里不重复：回合在跑或这里不是 null，就是会话进行中。
  * 读者只认这一个频道，不订阅上面两个输入频道、不自己拼；以后多出一种要等的，读者把不认识的值当作还在进行。
+ *
+ * 算“在等”的只有结果一定会来、会叫醒会话的：在飞子代理（含瞬时故障暂停、到点自动续跑的），指挥官回合瞬时失败后待补的那次唤醒
+ * （master/outbox.ts 的 resuming），主会话审查（含修复与总结回合之间）。重载后被打断的子代理到时只提醒指挥官：提醒不是结果，不算等待。
+ * 给读者的先后保证：变成 null 时要么会话已歇下（同一时刻发歇下边沿），要么指挥官的下一个回合已经 agent_start——
+ * 结果唤醒指挥官时在飞数等唤醒消息进入回合（deliver 的回执）才扣掉；审查在总结回合 agent_settled 时才放占用，此刻回合已不算在跑；
+ * 待补唤醒在落定之前（agent_before_settle）就算上，等补的那条进入回合才放。
+ * 已知例外：/goal 进行中有一场普通审查时，审查结束会话先歇下，/goal 再在歇下边沿开回合续跑。不能改成在总结回合里原地续跑：
+ * 审查要到整次运行 agent_settled 才放占用，续跑里的 goal_complete 会被“已有审查在进行中”拒掉，验收开不起来。
  */
 export const WAITING_CHANNEL = "firecode:waiting";
 /** 子代理在飞与审查都在时报子代理：名册（master/roster.ts）里看得到是谁。 */
@@ -57,6 +69,8 @@ export interface WaitingPayload {
 export interface BusyView {
 	agentRunning: boolean;
 	inFlight: number;
+	/** 指挥官正等补唤醒（见 WorkersPayload.resuming）。 */
+	resuming: boolean;
 	/** 主会话 /fire-review 进行中（含修复与总结回合之间的等待）时的进度访问器，否则 undefined：审查算会话进行中，审查时长计入这一段。 */
 	review: (() => ReviewProgress | undefined) | undefined;
 	/** 指挥官回合之外在等的：它们的结果会叫醒会话。 */
@@ -66,7 +80,7 @@ export interface BusyView {
 	/** 本段进行中的起点（Date.now）；当且仅当 busy 时存在。 */
 	since?: number;
 }
-export const IDLE: BusyView = { agentRunning: false, inFlight: 0, review: undefined, waiting: undefined, busy: false };
+export const IDLE: BusyView = { agentRunning: false, inFlight: 0, resuming: false, review: undefined, waiting: undefined, busy: false };
 
 interface BusyHandlers {
 	/** 任一来源变化后调用（含歇下那一次，先于 onSettled）。 */
@@ -117,6 +131,7 @@ function hubOf(pi: ExtensionAPI): Hub {
 function installBusy(pi: ExtensionAPI, hub: Hub): void {
 	let agentRunning = false;
 	let inFlight = 0;
+	let resuming = false;
 	let review: BusyView["review"];
 	/** 本段起点；有值即进行中。 */
 	let since: number | undefined;
@@ -125,12 +140,13 @@ function installBusy(pi: ExtensionAPI, hub: Hub): void {
 	const update = (teardown = false) => {
 		if (closed) return;
 		const now = Date.now();
-		const waiting: Waiting | undefined = inFlight > 0 ? "workers" : review ? "review" : undefined;
+		// 待补唤醒对外也报 workers：它等的是子代理事件的处理，外部读者只需知道还在进行。
+		const waiting: Waiting | undefined = inFlight > 0 || resuming ? "workers" : review ? "review" : undefined;
 		const busy = agentRunning || waiting !== undefined;
 		if (busy && since === undefined) since = now;
 		const started = since;
 		if (!busy) since = undefined;
-		const view: BusyView = { agentRunning, inFlight, review, waiting, busy, since };
+		const view: BusyView = { agentRunning, inFlight, resuming, review, waiting, busy, since };
 		hub.view = view;
 		if (waiting !== published) {
 			published = waiting;
@@ -164,6 +180,7 @@ function installBusy(pi: ExtensionAPI, hub: Hub): void {
 	pi.events.on(WORKERS_CHANNEL, (data) => {
 		const payload = data as WorkersPayload;
 		inFlight = payload.inFlight;
+		resuming = payload.resuming === true;
 		update(payload.teardown === true);
 	});
 }

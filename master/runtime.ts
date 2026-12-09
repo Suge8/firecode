@@ -38,8 +38,8 @@ export interface MasterSetup {
 	exclusions: string[];
 	/** fire-review 不可用的原因；可用时为 undefined。 */
 	reviewGate?: string;
-	/** 在飞子代理数的唯一发布口（跨会话保持上次发布值以便配对）。 */
-	publishInFlight(count: number): void;
+	/** 在飞子代理数与待补唤醒的唯一发布口（跨会话保持上次发布值以便配对）。 */
+	publishWorkers(inFlight: number, resuming: boolean): void;
 	/** 子代理名册的唯一发布口（内容没变不发）。 */
 	publishRoster(workers: SubagentInfo[]): void;
 	/** 本段会话进行中的起点（busy.ts 的 since，与上边框计时同一事实）；歇下时为 undefined。 */
@@ -171,7 +171,7 @@ export class MasterRuntime {
 		queueMicrotask(() => {
 			this.publishScheduled = false;
 			if (this.closedValue) return;
-			this.setup.publishInFlight(this.inFlight());
+			this.setup.publishWorkers(this.inFlight(), this.outbox.resuming);
 			this.setup.publishRoster(subagentInfos(this.activityFacts(), Date.now()));
 		});
 	}
@@ -277,12 +277,12 @@ export class MasterRuntime {
 		return this.outbox.enqueue(this.withElapsed(produced, worker), worker, informOnly);
 	}
 
-	/** 指挥官在等的 working/reviewing（视图起的运行它不在等）。 */
+	/** 指挥官在等的运行：working/reviewing，以及暂停中到点自动续跑的（结果一定会来）；视图起的运行它不在等。 */
 	private running(): string[] {
-		return this.store.workers.filter((worker) => worker.status !== "idle" && worker.origin !== "view").map((worker) => worker.name);
+		return this.store.workers.filter((worker) => (worker.status !== "idle" || worker.resume) && worker.origin !== "view").map((worker) => worker.name);
 	}
 
-	/** 在飞 = 指挥官在等的 working/reviewing，加上唤醒事件还在队列或投递中的子代理。 */
+	/** 在飞 = 指挥官在等的运行，加上唤醒事件还在队列或投递中的子代理。待补的指挥官唤醒不是子代理，单独发布（outbox.resuming）。 */
 	inFlight(): number {
 		return new Set([...this.outbox.awaited(), ...this.running()]).size;
 	}
