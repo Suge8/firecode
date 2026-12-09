@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-12-09
+
 ### Added
 
 - Other extensions in the same Pi process can tell that a session is still in progress after the commander's turn has ended: the `firecode:waiting` event channel reports what the session is waiting for, as `{ on: "workers" | "review" | null }`, and only when that changes. CuePad reads it to show a session whose delivery is under review as working, where it used to show it as finished and ring.
@@ -425,7 +427,8 @@ First stable release. npm is the only public distribution channel.
 - Watcher: one failed delivery drops that message only instead of disabling the watcher.
 - Fixed the OSC 133 marker landing mid-line after the user-message bar, and click-anchor drift when content fit on one screen.
 
-[Unreleased]: https://github.com/Suge8/firecode/compare/v1.16.0...HEAD
+[Unreleased]: https://github.com/Suge8/firecode/compare/v1.17.0...HEAD
+[1.17.0]: https://github.com/Suge8/firecode/compare/v1.16.0...v1.17.0
 [1.16.0]: https://github.com/Suge8/firecode/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/Suge8/firecode/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/Suge8/firecode/compare/v1.13.0...v1.14.0
