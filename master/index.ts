@@ -145,6 +145,9 @@ export function registerMaster(pi: ExtensionAPI, pool: InProcessSessionPool, sta
 		},
 	});
 
+	pi.on("agent_before_settle", () => {
+		runtime?.outbox.expectResume();
+	});
 	pi.on("agent_settled", () => runtime?.outbox.resumeIfStranded());
 
 	pi.on("input", (event) => {

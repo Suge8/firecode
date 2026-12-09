@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- A session stays in progress while a result is certain to come: a subagent paused after a transient failure until it resumes on its own, or the commander's own turn that failed on a transient error until it is woken again to handle the results it received. Before, the session counted as finished in between. `firecode:waiting` now reports `workers` for that whole time, so CuePad keeps showing the session as working instead of ringing. The input box shows the whole stretch as one round with one duration, and `/goal` does not start a new turn during it; it carries on once the result has woken the commander.
+
 ## [1.17.0] - 2026-12-09
 
 ### Added

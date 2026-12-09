@@ -277,14 +277,14 @@ export class MasterRuntime {
 		return this.outbox.enqueue(this.withElapsed(produced, worker), worker, informOnly);
 	}
 
-	/** 指挥官在等的 working/reviewing（视图起的运行它不在等）。 */
+	/** 指挥官在等的运行：working/reviewing，以及暂停中到点自动续跑的（结果一定会来）；视图起的运行它不在等。 */
 	private running(): string[] {
-		return this.store.workers.filter((worker) => worker.status !== "idle" && worker.origin !== "view").map((worker) => worker.name);
+		return this.store.workers.filter((worker) => (worker.status !== "idle" || worker.resume) && worker.origin !== "view").map((worker) => worker.name);
 	}
 
-	/** 在飞 = 指挥官在等的 working/reviewing，加上唤醒事件还在队列或投递中的子代理。 */
+	/** 在飞 = 指挥官在等的运行，加上唤醒事件还在队列或投递中的子代理；指挥官回合瞬时失败后待补的那次唤醒另算一个。 */
 	inFlight(): number {
-		return new Set([...this.outbox.awaited(), ...this.running()]).size;
+		return new Set([...this.outbox.awaited(), ...this.running()]).size + (this.outbox.resuming ? 1 : 0);
 	}
 
 	/**
