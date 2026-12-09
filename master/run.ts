@@ -15,7 +15,7 @@ import { type Delivery, wrapEnvelope } from "../deliver.js";
 import { clip, firstSentence, oneLine, textOf, tildeHome } from "../format.js";
 import { routePause, type ChainPause } from "../model-route.js";
 import { delayUntil } from "../timing.js";
-import { CANCEL_REVIEW_COMMAND, outcomeOfEntry, readReviewOutcome, reviewProgressOf, type ReviewOutcome } from "../review/outcome.js";
+import { CANCEL_REVIEW_COMMAND, outcomeOfEntry, readReviewOutcome, REVIEW_COMMAND, reviewProgressOf, type ReviewOutcome } from "../review/outcome.js";
 import { quietMinutes, workerPhase } from "./phase.js";
 import { MASTER_EVENT_TYPE, masterEvent } from "./event-format.js";
 import { msg } from "./messages.js";
@@ -443,7 +443,7 @@ function monitorReview(session: AgentSession, sessionPath: string, previousRunId
 			const outcome = event.type === "entry_appended" ? outcomeOfEntry(event.entry) : undefined;
 			if (outcome) finish(outcome);
 		});
-		void session.prompt("/fire-review").then(
+		void session.prompt(`/${REVIEW_COMMAND}`).then(
 			() => {
 				const outcome = readReviewOutcome(sessionPath);
 				const runId = reviewRunId(outcome);

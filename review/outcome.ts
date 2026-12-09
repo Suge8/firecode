@@ -10,8 +10,10 @@ import { reviewerName, roundText } from "./state.js";
  * 结局保留通过/顾问叫停/轮数用尽并提示用户；该会话没有进行中的审查时只提示，不留拒绝记录。
  * Master 的 interrupt 对审查中的子代理用它。
  */
+/** 审查命令名：review 注册它，Master 在子代理会话里以 `/${REVIEW_COMMAND}` 起审与取消。 */
+export const REVIEW_COMMAND = "fire-review";
 export const CANCEL_REVIEW_ARG = "--cancel";
-export const CANCEL_REVIEW_COMMAND = `/fire-review ${CANCEL_REVIEW_ARG}`;
+export const CANCEL_REVIEW_COMMAND = `/${REVIEW_COMMAND} ${CANCEL_REVIEW_ARG}`;
 
 export type ReviewOutcome =
 	/** fallback：末轮由备用模型审出的席位（带备用标记的名字）；首选照常时省略。 */
