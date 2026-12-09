@@ -49,12 +49,15 @@ export function registerMaster(pi: ExtensionAPI, pool: InProcessSessionPool, sta
 		return checked;
 	});
 	const autoActivate = "error" in loaded ? false : loaded.config.autoActivate;
-	// 在飞子代理数的唯一发布者。
-	let publishedInFlight = 0;
-	const publishInFlight = (count: number, teardown = false) => {
-		if (count === publishedInFlight) return;
-		publishedInFlight = count;
-		pi.events.emit(WORKERS_CHANNEL, { inFlight: count, ...(teardown ? { teardown: true as const } : {}) } satisfies WorkersPayload);
+	// 在飞子代理数与待补唤醒的唯一发布者。
+	let publishedWorkers = "0";
+	const publishWorkers = (inFlight: number, resuming: boolean, teardown = false) => {
+		const key = `${inFlight}${resuming ? "+" : ""}`;
+		if (key === publishedWorkers) return;
+		publishedWorkers = key;
+		pi.events.emit(WORKERS_CHANNEL, {
+			inFlight, ...(resuming ? { resuming: true as const } : {}), ...(teardown ? { teardown: true as const } : {}),
+		} satisfies WorkersPayload);
 	};
 	// 子代理名册的唯一发布者；停用发空名册，读者据此清掉。
 	let publishedRoster = "[]";
@@ -70,7 +73,7 @@ export function registerMaster(pi: ExtensionAPI, pool: InProcessSessionPool, sta
 		progress: all.config.background?.lineModel ?? false,
 		exclusions: "error" in loaded ? [] : loaded.config.workerExcludeExtensions,
 		reviewGate: all.config.features.review === false ? msg.command.reviewOff : "error" in all.review ? all.review.error : undefined,
-		publishInFlight,
+		publishWorkers,
 		publishRoster,
 		// 事件末尾的“当前任务”耗时是给指挥官的时间信号；起点只取 busy.ts。
 		sessionSince: () => busyView(pi).since,
@@ -112,7 +115,7 @@ export function registerMaster(pi: ExtensionAPI, pool: InProcessSessionPool, sta
 		activity?.dispose();
 		activity = undefined;
 		// 遗弃在飞子代理不是歇下：带 teardown 归零，busy.ts 只结束本段。
-		publishInFlight(0, true);
+		publishWorkers(0, false, true);
 		publishRoster([]);
 		await setup.pool.disposeWorkers();
 		setTools(false);

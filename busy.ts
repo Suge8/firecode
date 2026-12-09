@@ -10,12 +10,13 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { processShared } from "./process-shared.js";
 
 /**
- * 进程内事件总线：在飞数变化时发布 `{ inFlight }`，激活/停用同步。在飞数 = 指挥官在等结果的子代理（含暂停待续跑的），
- * 加上指挥官回合瞬时失败后待补的那次唤醒（计 1），见 master/runtime.ts 的 inFlight。
+ * 进程内事件总线：在飞数或待补唤醒变化时发布，激活/停用同步。在飞数 = 指挥官在等结果的子代理（含暂停待续跑的），见 master/runtime.ts 的 inFlight。
  */
 export const WORKERS_CHANNEL = "firecode:workers";
 export interface WorkersPayload {
 	inFlight: number;
+	/** 指挥官回合瞬时失败、收到的事件没处理完，正等补唤醒（master/outbox.ts 的 resuming）：不是子代理，但同样算在等。 */
+	resuming?: true;
 	/** Master 停用遗弃在飞子代理：归零只结束本段，不是歇下。 */
 	teardown?: true;
 }
@@ -68,6 +69,8 @@ export interface WaitingPayload {
 export interface BusyView {
 	agentRunning: boolean;
 	inFlight: number;
+	/** 指挥官正等补唤醒（见 WorkersPayload.resuming）。 */
+	resuming: boolean;
 	/** 主会话 /fire-review 进行中（含修复与总结回合之间的等待）时的进度访问器，否则 undefined：审查算会话进行中，审查时长计入这一段。 */
 	review: (() => ReviewProgress | undefined) | undefined;
 	/** 指挥官回合之外在等的：它们的结果会叫醒会话。 */
@@ -77,7 +80,7 @@ export interface BusyView {
 	/** 本段进行中的起点（Date.now）；当且仅当 busy 时存在。 */
 	since?: number;
 }
-export const IDLE: BusyView = { agentRunning: false, inFlight: 0, review: undefined, waiting: undefined, busy: false };
+export const IDLE: BusyView = { agentRunning: false, inFlight: 0, resuming: false, review: undefined, waiting: undefined, busy: false };
 
 interface BusyHandlers {
 	/** 任一来源变化后调用（含歇下那一次，先于 onSettled）。 */
@@ -128,6 +131,7 @@ function hubOf(pi: ExtensionAPI): Hub {
 function installBusy(pi: ExtensionAPI, hub: Hub): void {
 	let agentRunning = false;
 	let inFlight = 0;
+	let resuming = false;
 	let review: BusyView["review"];
 	/** 本段起点；有值即进行中。 */
 	let since: number | undefined;
@@ -136,12 +140,13 @@ function installBusy(pi: ExtensionAPI, hub: Hub): void {
 	const update = (teardown = false) => {
 		if (closed) return;
 		const now = Date.now();
-		const waiting: Waiting | undefined = inFlight > 0 ? "workers" : review ? "review" : undefined;
+		// 待补唤醒对外也报 workers：它等的是子代理事件的处理，外部读者只需知道还在进行。
+		const waiting: Waiting | undefined = inFlight > 0 || resuming ? "workers" : review ? "review" : undefined;
 		const busy = agentRunning || waiting !== undefined;
 		if (busy && since === undefined) since = now;
 		const started = since;
 		if (!busy) since = undefined;
-		const view: BusyView = { agentRunning, inFlight, review, waiting, busy, since };
+		const view: BusyView = { agentRunning, inFlight, resuming, review, waiting, busy, since };
 		hub.view = view;
 		if (waiting !== published) {
 			published = waiting;
@@ -175,6 +180,7 @@ function installBusy(pi: ExtensionAPI, hub: Hub): void {
 	pi.events.on(WORKERS_CHANNEL, (data) => {
 		const payload = data as WorkersPayload;
 		inFlight = payload.inFlight;
+		resuming = payload.resuming === true;
 		update(payload.teardown === true);
 	});
 }

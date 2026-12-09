@@ -203,6 +203,30 @@ test("报告现场时序：最后一个子代理在指挥官空闲时返回，�
 	}
 });
 
+test("子代理与本会话审查同时在：firecode:waiting 报 workers，审查排上不重发；子代理结果送达后报 review，审查总结回合落定才报 null", async () => {
+	const harness = await setup(true, { review: true });
+	const { registerReview } = await loadFirecodeModule("review/index.js", harness.moduleOptions) as any;
+	registerReview(harness.pi, harness.pool);
+	const finish = Promise.withResolvers<void>();
+	faux.setResponses([async () => { await finish.promise; return fauxAssistantMessage("完成"); }, fauxAssistantMessage(REVIEW_PASS)]);
+	await harness.execute({ action: "start", worker: "both", prompt: "执行", role: "工程师" });
+	await until(() => waits(harness).length === 1);
+	await harness.review("");
+	await Bun.sleep(20);
+	expect(waits(harness)).toEqual(["workers"]);
+
+	finish.resolve();
+	await until(() => waits(harness).length === 2);
+	expect(waits(harness)).toEqual(["workers", "review"]);
+	// 指挥官回合落定，审查开审、送来总结回合；那一回合落定时审查放占用。
+	harness.idle = true;
+	await harness.emit("agent_settled", {});
+	await until(() => waits(harness).length === 3, 10_000);
+	expect(waits(harness)).toEqual(["workers", "review", null]);
+	expect(harness.turns.at(-1)).toContain("firecode_review");
+	await harness.command("");
+}, 20_000);
+
 test("subagents 完成 start→结果送达→list→tail→kill；会话文件不进用户的会话列表", async () => {
 	const harness = await setup();
 	await harness.emit("agent_start", {});
@@ -404,6 +428,10 @@ test("指挥官自己的回合断网失败、手上的子代理事件还没处�
 	// 失败回合落定前就算在等，补的那条进入回合才放：null 只出现在下一个回合已开始之后，整段只在最后一个回合落定时歇下一次。
 	expect(waits(harness)).toEqual(["workers", null, "workers", null, "workers", null]);
 	expect(settles).toBe(1);
+	// 待补唤醒单独发布，不冒充子代理：子代理数从没超过真实的 1 个，冷却期报的是 0 个子代理加 resuming。
+	const published = harness.emitted.filter(([channel]) => channel === "firecode:workers").map(([, payload]) => payload);
+	expect(Math.max(...published.map((payload) => payload.inFlight))).toBe(1);
+	expect(published).toContainEqual({ inFlight: 0, resuming: true });
 	expect(harness.turns[0]).toContain("event 已返回");
 	for (const turn of harness.turns.slice(1)) expect(turn).toContain("Connection error.");
 	await harness.command("");
@@ -1204,6 +1232,8 @@ async function setup(activate = true, options: {
 	(await loadFirecodeModule("busy.ts") as any).busyView(pi);
 	module.registerMaster(pi, pool);
 	const command = (args: string) => commands.get("fire-master").handler(args, ctx);
+	/** 主会话的 /fire-review（用例自己注册 review 之后才有）。 */
+	const review = (args: string) => commands.get("fire-review").handler(args, ctx);
 	if (activate) await command("");
 	return {
 		cwd,
@@ -1226,6 +1256,8 @@ async function setup(activate = true, options: {
 		wake,
 		pi,
 		command,
+		review,
+		moduleOptions,
 		emit: (name: string, event: any) => fake.fire(name, event, ctx),
 		agentDir,
 		systemPrompt: (initial: string) => fake.systemPrompt(initial, ctx),
