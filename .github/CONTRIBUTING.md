@@ -4,13 +4,13 @@ FireCode is a [Pi](https://github.com/earendil-works/pi) extension. Please open 
 
 ## Setup
 
-Tests and the type check run against the Pi sources, not an installed package. You need [Bun](https://bun.sh), Node.js with npm, and git. One command fetches pi-mono at the pinned version (`PI_VERSION` in [scripts/pi-source.ts](../scripts/pi-source.ts), the only place the version is written; CI uses the same command) into a cache outside the repo and installs its dependencies:
+Tests and the type check run against the Pi sources, not an installed package. You need [Bun](https://bun.sh), Node.js with npm, and git. One command fetches pi-mono at the pinned version (`DEV_PI_VERSION` in [scripts/pi-source.ts](../scripts/pi-source.ts), the only place the version is written; CI uses the same command) into a cache outside the repo and installs its dependencies:
 
 ```bash
 bun run setup
 ```
 
-The checkout goes to `~/.cache/firecode/pi-<version>` (set `FIRECODE_PI_DIR` to put it elsewhere). Running it again does nothing once the directory is complete. Tests and the type check look for the Pi sources in this order: `PI_PACKAGES_DIR` (the `packages/` directory of your own pi-mono checkout), the setup cache, then a dev build of `pi` on `PATH`. The `pi-smoke` test runs the CLI from those same sources, so no global `pi` is needed. To move to a newer pi, change `PI_VERSION` and run `bun run setup` again.
+The checkout goes to `~/.cache/firecode/pi-<version>` (set `FIRECODE_PI_DIR` to put it elsewhere). Running it again does nothing once the directory is complete. Tests and the type check look for the Pi sources in this order: `PI_PACKAGES_DIR` (the `packages/` directory of your own pi-mono checkout), the setup cache, then a dev build of `pi` on `PATH`. The `pi-smoke` test runs the CLI from those same sources, so no global `pi` is needed. To move to a newer pi, change `DEV_PI_VERSION` and run `bun run setup` again.
 
 ## Checks
 

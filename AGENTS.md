@@ -20,7 +20,7 @@ pi 扩展。入口 `index.ts` 按 `config.features` 逐个调 `registerX(pi)`；
 - `config.example.jsonc` 首次启动时原样写给所有用户：注释、角色名与角色 `use` 用英文；代码与提示词不点具体角色名。改完本机运行配置后，把属于推荐配置的部分同步进模板。
 - `bun run typecheck` 另跑 `scripts/deps.ts` 的禁用写法与依赖规则，修法在报错里。
 
-升级 pi 时：改 `scripts/pi-source.ts` 的 `PI_VERSION`，再 `rg "升级 pi"` 逐处核对注释里列的宿主依赖。
+升级 pi 时：改 `scripts/pi-source.ts` 的 `DEV_PI_VERSION`，再 `rg "升级 pi"` 逐处核对注释里列的宿主依赖。
 
 ## 文案
 

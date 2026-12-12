@@ -3,7 +3,6 @@
  * 上边框：回合火苗与计时、主会话审查进度 | 指挥官；下边框：会话标题 | 模型、上下文、闲置压缩预告。
  */
 import {
-	CustomEditor,
 	type ExtensionAPI,
 	type ExtensionContext,
 	type KeybindingsManager,
@@ -16,6 +15,7 @@ import { type BusyView, IDLE, type ReviewProgress, watchBusy } from "../busy.js"
 import { HEAT_COLORS, SETTLE_MS, flame, onFrame, paint, phaseOf, reviewMark, settleMark, settling } from "../flame.js";
 import { formatDuration, formatModelName, formatTokens } from "../format.js";
 import { type BranchEntry, latestTurnRecord, OUTCOME_TEXT, roundTexts, type TurnRecord, watchRoundRecorded } from "../round.js";
+import { ReviewEditor, reviewable } from "../review/ui.js";
 import { STATUS_KEYS } from "../status-keys.js";
 import { msg } from "./messages.js";
 import { type BottomParts, type TopParts, bottomBorder, topBorder } from "./render.js";
@@ -151,7 +151,7 @@ function reviewTiers(progress: ReviewProgress | undefined, error: (text: string)
 	return tiers.filter((tier, index) => tier !== tiers[index - 1]);
 }
 
-class ShellEditor extends CustomEditor {
+class ShellEditor extends ReviewEditor {
 	constructor(
 		tui: TUI,
 		theme: EditorTheme,
@@ -223,9 +223,9 @@ export function registerStatusBar(pi: ExtensionAPI): void {
 			shell.statuses = () => footerData.getExtensionStatuses();
 			return { dispose() {}, invalidate() {}, render: () => [] };
 		});
-		ctx.ui.setEditorComponent((tui, theme, keybindings) =>
+		ctx.ui.setEditorComponent(reviewable((tui, theme, keybindings) =>
 			new ShellEditor(tui, theme, keybindings, shell, () => shell.bottom(ctx, pi.getThinkingLevel()),
-				() => void promptRename(pi, ctx)));
+				() => void promptRename(pi, ctx))));
 	});
 	pi.on("thinking_level_select", () => shell.requestRender());
 	pi.on("model_select", () => shell.requestRender());

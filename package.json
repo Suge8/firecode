@@ -1,6 +1,6 @@
 {
   "name": "pi-firecode",
-  "version": "1.18.0",
+  "version": "1.19.0",
   "description": "A modular Pi extension for terminal UI, session workflows, adversarial review, and delegated agents",
   "type": "module",
   "license": "MIT",
@@ -35,9 +35,9 @@
     ]
   },
   "peerDependencies": {
-    "@earendil-works/pi-agent-core": ">=1.5.0",
-    "@earendil-works/pi-ai": ">=1.5.0",
-    "@earendil-works/pi-coding-agent": ">=1.5.0",
-    "@earendil-works/pi-tui": ">=1.5.0"
+    "@earendil-works/pi-agent-core": ">=1.6.0",
+    "@earendil-works/pi-ai": ">=1.6.0",
+    "@earendil-works/pi-coding-agent": ">=1.6.0",
+    "@earendil-works/pi-tui": ">=1.6.0"
   }
 }

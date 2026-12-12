@@ -1,12 +1,16 @@
 /**
  * 开发环境依赖的 pi 源码：版本的唯一事实源与定位规则，测试 loader、类型检查、setup 脚本和 CI 共用。
- * 升级 pi 只改 PI_VERSION，再跑 `bun run setup`。
+ * 升级 pi 只改 DEV_PI_VERSION，再跑 `bun run setup`。
  */
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join, sep } from "node:path";
+import { peerDependencies } from "../package.json";
 
-export const PI_VERSION = "v1.7.0";
+const DEV_PI_VERSION = "v1.10.0";
+export const PI_VERSION = process.env.FIRECODE_PI_TARGET === "minimum"
+	? peerDependencies["@earendil-works/pi-coding-agent"].replace(/^>=/u, "v")
+	: DEV_PI_VERSION;
 export const PI_REPOSITORY = "https://github.com/earendil-works/pi";
 
 /** setup 把 pi 源码放在仓库之外：测试 loader 会复制整个仓库目录。 */

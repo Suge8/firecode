@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.19.0] - 2026-12-12
+
+### Changed
+
+- **Breaking:** FireCode now requires Pi 1.6.0 or later. If you use Pi 1.5, upgrade Pi before updating FireCode.
+
+### Fixed
+
+- On Pi 1.10, subagents and reviewers see the model handling the current request in their system prompt, including after a model switch. Previously they saw FireCode and a random identifier.
+- `/tokens` attributes replies to the model that answered and includes separately recorded usage such as cache warming. Those entries do not add to the assistant request count.
+- The commander resumes unfinished work when a rate limit resets. Reopening a session waits only for the remaining cooldown, even when the provider gave a local reset time. If the reset has passed, the commander can resume immediately. Failed wake-up deliveries retry with increasing delays.
+- During a review, the session rename shortcut works and the input border follows the thinking level, including after the review ends.
+
 ## [1.18.0] - 2026-12-09
 
 ### Changed

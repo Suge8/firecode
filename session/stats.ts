@@ -32,8 +32,10 @@ type Usage = {
 type SessionLine = {
 	type?: string;
 	timestamp?: string;
+	provider?: string;
+	model?: string;
 	usage?: Usage;
-	message?: { role?: string; provider?: string; model?: string; usage?: Usage; timestamp?: number };
+	message?: { role?: string; provider?: string; model?: string; responseModel?: string; usage?: Usage; timestamp?: number };
 };
 
 type UsageAttribution = {
@@ -44,7 +46,7 @@ type UsageAttribution = {
 	countRequest: boolean;
 };
 
-/** 与 pi 的 usage-totals 对齐：assistant 归模型，工具与压缩归 tools/summaries。 */
+/** 与 pi 的 usage-totals 对齐：assistant 归响应模型，独立用量归记录指定的模型，工具与压缩归 tools/summaries。 */
 function usageAttribution(entry: SessionLine): UsageAttribution | undefined {
 	const at = (fallback?: number) => fallback ?? (entry.timestamp ? Date.parse(entry.timestamp) : undefined);
 
@@ -53,7 +55,7 @@ function usageAttribution(entry: SessionLine): UsageAttribution | undefined {
 		if (role === "assistant") {
 			return {
 				provider: provider ?? "unknown",
-				model: model ?? "unknown",
+				model: entry.message.responseModel ?? model ?? "unknown",
 				usage,
 				timestamp: at(timestamp),
 				countRequest: true,
@@ -65,6 +67,9 @@ function usageAttribution(entry: SessionLine): UsageAttribution | undefined {
 		return undefined;
 	}
 
+	if (entry.type === "usage" && entry.usage && entry.provider && entry.model) {
+		return { provider: entry.provider, model: entry.model, usage: entry.usage, timestamp: at(), countRequest: false };
+	}
 	if ((entry.type === "compaction" || entry.type === "branch_summary") && entry.usage) {
 		return { provider: "tools", model: "summaries", usage: entry.usage, timestamp: at(), countRequest: false };
 	}
