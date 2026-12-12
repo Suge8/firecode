@@ -229,6 +229,8 @@ export const msg = defineMessages({
 			branchSummary: "分支摘要",
 			gap: (omitted: number) => `[证据预算省略了 ${omitted} 条中间消息]`,
 			failedCall: "（失败）",
+			unfinishedCall: "（外层调用结束时尚未完成）",
+			incompleteCalls: "[嵌套调用记录不完整，不能仅凭记录缺失认定某步未执行]",
 			sessionFile: "会话文件",
 			lineTruncated: (chars: number, where: string) => `…[截断，原文 ${chars} 字，完整原文在 ${where}]`,
 			messageTruncated: (chars: number, shown: number, where: string) =>
@@ -372,6 +374,8 @@ export const msg = defineMessages({
 			branchSummary: "Branch summary",
 			gap: (omitted: number) => `[${omitted} intermediate message(s) omitted under the evidence budget]`,
 			failedCall: " (failed)",
+			unfinishedCall: " (unfinished when the parent call ended)",
+			incompleteCalls: "[Incomplete nested call record. A missing entry alone does not prove a step was skipped.]",
 			sessionFile: "the session file",
 			lineTruncated: (chars: number, where: string) => `…[truncated, ${chars} chars; full original in ${where}]`,
 			messageTruncated: (chars: number, shown: number, where: string) =>

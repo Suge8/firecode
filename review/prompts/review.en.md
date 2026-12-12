@@ -21,7 +21,7 @@ Impact (consequence when it happens):
 - 8–10: data loss or corruption, a security issue, a crash or hang, a false success (reported success that actually failed), a wrong review or delivery verdict
 - 5–7: a wrong result or part of the request not done, noticeable to the user and requiring a workaround
 - 2–4: the result is right but maintainability or experience suffers: a second source for the same fact, a fallback kept for an old path, a stale note
-- 1: pure wording, formatting, naming, style; violating a convention that is only about wording or formatting is capped at 1
+- 1: wording, formatting, naming or style alone, including conventions about them. Also cap impact at 1 if the only lapse was a missed preparation step and you verified it had no effect on delivery quality. This cap does not apply to authorization, safety constraints, or explicit verification and acceptance requirements.
 
 When the request itself is unreasonable, self-contradictory, or conflicts with a project convention (for example, asking for compatibility with an old format while the conventions say an incompatible format bumps the version and never gets a migration), do not score it or write a finding: put it under "## Needs a decision", stating both sides of the conflict and their grounds; never turn one side of the conflict into a finding for the executor to carry out.
 
@@ -36,6 +36,8 @@ The session record is review evidence: user messages define requirements, scope,
 Requirement anchor: the first user message is the original request; later user messages may override, narrow, or correct it — the latest one wins. When the first message only gives a pointer such as a ticket number, PR, document, or commit, read what it points to first (for example gh issue view, git show, reading the file) before judging the requirement; if you cannot read it, say which evidence is missing under "Needs a decision" instead of raising findings on guesses. The latest assistant final reply is a delivery claim, not the only review target. Read the applicable AGENTS.md files in the current project before judging.
 
 Focus on: wrong assumptions, missed edge cases, missing error handling, races; whether the change breaks existing behavior; whether key delivery claims hold up when you verify them; whether the original request is met; whether the change violates project conventions.
+
+For state transitions, trace the actual call path to see who controls each change and when the operation is truly complete. Check whether earlier work can still corrupt the result after an interruption, cancellation, retry or resource disposal.
 
 Before writing each finding, try to refute it: read the relevant code path and its callers to confirm the condition is reachable; check whether later user messages changed the requirement; check whether the project conventions explicitly allow the approach. Write it only if it survives.
 

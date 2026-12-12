@@ -5,12 +5,13 @@
  * 预算只裁剪中间的旧消息，从最新往前保留最近工作，审查者既知道要什么也知道做了什么。
  * assistant 的工具调用轨迹（工具名 + path/command）随消息渲染：它是范围归因的一手证据，
  * 审查者靠它判断本会话实际编辑了什么，共享 checkout 上无法归因的 diff 不得立案。
- * isError 的调用标注失败：尝试过不等于编辑成功，失败调用不得成为归因依据；
+ * 普通调用和嵌套调用按各自的结果标注：外层脚本报错前可能已写入文件，也可能捕获了内层错误后正常返回。
  * 无结果的调用不标——把压缩/中止场景的真实编辑误标未完成，会反向把归因弱化成假 PASS。
  * toolResult 正文仍跳过（输出体积大且非一手证据——审查者应自行重跑验证命令）。
  */
+import type { AssistantMessage, NestedToolCallRecord, ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
+import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { textOf } from "../format.js";
-import { isRecord } from "../jsonc.js";
 import { msg } from "./messages.js";
 
 const DEFAULT_EVIDENCE_TOKENS = 24_000;
@@ -20,14 +21,20 @@ const MESSAGE_MAX_CHARS = 3_000;
 interface Render {
 	/** 会话文件：截断标记据此告诉审查者完整原文在哪里。内存会话没有。 */
 	sessionFile?: string;
-	failedCalls: ReadonlySet<string>;
+	results: ReadonlyMap<string, ToolResultMessage>;
 }
 
 export function buildEvidence(
-	entries: readonly unknown[],
+	entries: readonly SessionEntry[],
 	{ budgetTokens = DEFAULT_EVIDENCE_TOKENS, sessionFile }: { budgetTokens?: number; sessionFile?: string } = {},
 ): string {
-	const render: Render = { ...(sessionFile ? { sessionFile } : {}), failedCalls: collectFailedCalls(entries) };
+	const results = new Map<string, ToolResultMessage>();
+	for (const entry of entries) {
+		if (entry.type !== "message" || entry.message.role !== "toolResult") continue;
+		const result = entry.message;
+		if (result.isError || result.nestedCalls) results.set(result.toolCallId, result);
+	}
+	const render: Render = { ...(sessionFile ? { sessionFile } : {}), results };
 	const blocks = entries.flatMap((entry) => renderEntry(entry, render));
 	if (blocks.length === 0) return "";
 	// 锚点必须是首条用户消息（原始需求）：它之前可能排着其他扩展的可显示消息，
@@ -58,24 +65,10 @@ export function buildEvidence(
 
 type EvidenceBlock = { text: string; role?: "user" };
 
-/** isError 的 toolResult 集合：失败调用不得在轨迹里冒充实际编辑。 */
-function collectFailedCalls(entries: readonly unknown[]): ReadonlySet<string> {
-	const failed = new Set<string>();
-	for (const entry of entries) {
-		if (!isRecord(entry) || entry.type !== "message") continue;
-		const message = asRecord(entry.message);
-		if (message?.role !== "toolResult" || message.isError !== true) continue;
-		if (typeof message.toolCallId === "string") failed.add(message.toolCallId);
-	}
-	return failed;
-}
-
-function renderEntry(entry: unknown, render: Render): EvidenceBlock[] {
-	if (!isRecord(entry)) return [];
+function renderEntry(entry: SessionEntry, render: Render): EvidenceBlock[] {
 	switch (entry.type) {
 		case "message": {
-			const message = asRecord(entry.message);
-			if (!message) return [];
+			const { message } = entry;
 			if (message.role === "user")
 				return [
 					{
@@ -89,11 +82,11 @@ function renderEntry(entry: unknown, render: Render): EvidenceBlock[] {
 		}
 		case "custom_message": {
 			if (entry.display !== true) return [];
-			return [{ text: `## ${msg.evidence.custom(String(entry.customType ?? ""))}\n${clip(textOf(entry.content), render)}` }];
+			return [{ text: `## ${msg.evidence.custom(entry.customType)}\n${clip(textOf(entry.content), render)}` }];
 		}
 		case "compaction":
 		case "branch_summary": {
-			if (typeof entry.summary !== "string" || !entry.summary) return [];
+			if (!entry.summary) return [];
 			const label = entry.type === "compaction" ? msg.evidence.compaction : msg.evidence.branchSummary;
 			return [{ text: `## ${label}\n${clip(entry.summary, render)}` }];
 		}
@@ -103,30 +96,25 @@ function renderEntry(entry: unknown, render: Render): EvidenceBlock[] {
 }
 
 /** assistant 正文 = 文本段 + 工具调用轨迹；纯工具回合也因此留下编辑记录。 */
-function assistantBody(content: unknown, render: Render): string {
-	if (typeof content === "string") return clip(content, render);
-	if (!Array.isArray(content)) return "";
-	const trail = content
-		.map((part) => toolCallLine(asRecord(part), render))
-		.filter(Boolean)
-		.join("\n");
-	const body = clip(textOf(content), render);
-	return [body, trail].filter(Boolean).join("\n");
+function assistantBody(content: AssistantMessage["content"], render: Render): string {
+	const lines = [clip(textOf(content), render)];
+	for (const part of content) {
+		if (part.type !== "toolCall") continue;
+		const result = render.results.get(part.id);
+		lines.push(toolCallLine(part, render, result?.isError ? "error" : undefined));
+		const nested = result?.nestedCalls;
+		if (!nested) continue;
+		for (const call of nested.calls) lines.push(`  ${toolCallLine(call, render, call.status)}`);
+		if (!nested.complete) lines.push(`  ${msg.evidence.incompleteCalls}`);
+	}
+	return lines.filter(Boolean).join("\n");
 }
 
-function toolCallLine(part: Record<string, unknown> | undefined, render: Render): string {
-	const { failedCalls } = render;
-	if (part?.type !== "toolCall" || typeof part.name !== "string" || !part.name) return "";
-	const args = asRecord(part.arguments);
-	const target =
-		typeof args?.path === "string"
-			? args.path
-			: typeof args?.command === "string"
-				? args.command
-				: "";
-	const failed =
-		typeof part.id === "string" && failedCalls.has(part.id) ? msg.evidence.failedCall : "";
-	return `${`[${part.name}] ${clipLine(target, render)}`.trimEnd()}${failed}`;
+function toolCallLine(call: ToolCall | NestedToolCallRecord, render: Render, status?: NestedToolCallRecord["status"]): string {
+	const args = call.arguments;
+	const target = typeof args?.path === "string" ? args.path : typeof args?.command === "string" ? args.command : "";
+	const suffix = status === "error" ? msg.evidence.failedCall : status === "unfinished" ? msg.evidence.unfinishedCall : "";
+	return `[${call.name}] ${clipLine(target, render)}`.trimEnd() + suffix;
 }
 
 /** 单行轨迹上限：防超长 bash 命令撑大证据块；路径不受影响。 */
@@ -170,8 +158,4 @@ function isCjk(char: string) {
 		(code >= 0x3400 && code <= 0x4dbf) ||
 		(code >= 0xf900 && code <= 0xfaff)
 	);
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-	return isRecord(value) ? value : undefined;
 }
