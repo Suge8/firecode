@@ -1186,7 +1186,7 @@ async function setup(activate = true, options: {
 	const finishTurn = async () => {
 		const failure = failedTurns > 0 ? (failedTurns--, options.failTurns!.error) : undefined;
 		const reply = failure ? { role: "assistant", stopReason: "error", errorMessage: failure } : { role: "assistant", stopReason: "stop" };
-		entries.push({ type: "message", message: reply });
+		entries.push({ type: "message", id: crypto.randomUUID(), timestamp: new Date().toISOString(), message: reply });
 		// 与宿主一致：没被中止的回合落定前先过 agent_before_settle，此时分支已含最后一条回复。
 		await fake.fire("agent_end", { messages: [reply] }, ctx);
 		await fake.fire("agent_before_settle", { outcome: failure ? "error" : "stop", entries: [] }, ctx);

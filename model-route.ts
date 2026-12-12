@@ -41,7 +41,7 @@ export function followRoute(settings: SettingsManager): SettingsManager {
 /** 模型失败后记一次冷却：连续第 n 次失败按阶梯或报错里的重置时刻决定何时再选它。 */
 function coolDown(model: Model<Api>, reason: string, ladder: readonly number[]): Cooldown {
 	const name = key(model);
-	const cooldown = failureCooldown(reason, (cooldowns.get(name)?.failures ?? 0) + 1, ladder);
+	const cooldown = failureCooldown(reason, (cooldowns.get(name)?.failures ?? 0) + 1, ladder, Date.now());
 	cooldowns.set(name, cooldown);
 	return cooldown;
 }
@@ -49,14 +49,13 @@ function coolDown(model: Model<Api>, reason: string, ladder: readonly number[]):
 const NETWORK_ERROR = /unable to connect|\b(?:enetunreach|ehostunreach)\b/iu;
 
 /** 同一次判定决定能否自动恢复和何时重试，过了重置时刻也不重新分类。 */
-export function failureCooldown(reason: string, failures: number, ladder: readonly number[]): Cooldown {
-	const now = Date.now();
-	const reset = resetTime(reason, now);
+export function failureCooldown(reason: string, failures: number, ladder: readonly number[], failedAt: number): Cooldown {
+	const reset = resetTime(reason, failedAt);
 	const message = { role: "assistant", stopReason: "error", errorMessage: reason } as AssistantMessage;
 	return {
 		reason, failures,
 		transient: reset !== undefined || isRetryableAssistantError(message) || NETWORK_ERROR.test(reason),
-		until: reset ?? now + ladder[Math.min(failures, ladder.length) - 1]!,
+		until: reset ?? failedAt + ladder[Math.min(failures, ladder.length) - 1]!,
 	};
 }
 

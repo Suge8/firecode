@@ -150,18 +150,18 @@ export class Outbox {
 		const failure = strandedFailure(this.host.ctx);
 		if (!failure) return undefined;
 		if (this.expected && this.expected.id === failure.id) return this.expected;
-		const cooldown = failureCooldown(failure.reason, this.resumeFailures + 1, this.host.timing.cooldownMs);
+		const cooldown = failureCooldown(failure.reason, this.resumeFailures + 1, this.host.timing.cooldownMs, Date.parse(failure.timestamp));
 		return cooldown.transient ? { ...failure, until: cooldown.until } : undefined;
 	}
 
 	/** 到重置时刻补唤醒：超过计时上限就按同一时刻重挂（“N 分钟后重置”会随之后移）。 */
-	private wakeAt(resume: Resume): void {
+	private wakeAt(resume: Resume, deliveryFailures = 0): void {
 		const { until: at, reason } = resume;
 		this.resumeTimer = setTimeout(() => {
 			this.resumeTimer = undefined;
 			const { host } = this;
 			if (this.closed) return;
-			if (Date.now() < at) return this.wakeAt(resume);
+			if (Date.now() < at) return this.wakeAt(resume, deliveryFailures);
 			// 忙着就不补：那个回合落定时会再判一次。
 			if (!host.ctx.isIdle() || strandedFailure(host.ctx)?.id !== resume.id) return this.setResuming(false);
 			const content = wrapEnvelope("firecode_master_event", masterEvent.masterResume(reason).body);
@@ -169,9 +169,9 @@ export class Outbox {
 			deliver(host.pi, host.ctx, { customType: MASTER_EVENT_TYPE, content }, this.closing.signal).then(() => {
 				if (!this.closed && judged === this.resumeJudged) this.setResuming(false);
 			}, (error) => {
-				if (this.closed) return;
-				host.ctx.ui.notify(msg.outbox.deliverFailed(String(error)), "warning");
-				this.resumeIfStranded();
+				if (this.closed || judged !== this.resumeJudged) return;
+				const delay = this.deliveryRetry(error, deliveryFailures);
+				this.wakeAt({ ...resume, until: Date.now() + delay }, deliveryFailures + 1);
 			});
 		}, delayUntil(at));
 		this.resumeTimer.unref?.();
@@ -197,6 +197,11 @@ export class Outbox {
 		}
 		this.firstQueuedAt ??= Date.now();
 		this.schedule(Math.min(quiet, Math.max(0, this.firstQueuedAt + WAKE_MAX_MS - Date.now())));
+	}
+
+	private deliveryRetry(error: unknown, failures: number): number {
+		if (!failures) this.host.ctx.ui.notify(msg.outbox.deliverFailed(String(error)), "warning");
+		return Math.min(this.host.timing.eventRetryMs * 2 ** failures, EVENT_RETRY_MAX_MS);
 	}
 
 	private schedule(delay: number): void {
@@ -238,21 +243,20 @@ export class Outbox {
 			if (this.closed) return;
 			for (const event of batch) this.delivering.delete(event);
 			this.queued.unshift(...batch);
-			// 一串连续失败只提示一次；之后静默退避重试，直到送达。
-			if (!this.failures) host.ctx.ui.notify(msg.outbox.deliverFailed(String(error)), "warning");
 			this.retryScheduled = true;
-			this.schedule(Math.min(host.timing.eventRetryMs * 2 ** this.failures, EVENT_RETRY_MAX_MS));
+			this.schedule(this.deliveryRetry(error, this.failures));
 			this.failures++;
 		});
 	}
 }
 
-interface Resume { id: string; reason: string; until: number }
+interface StrandedFailure { id: string; reason: string; timestamp: string }
+interface Resume extends StrandedFailure { until: number }
 
 /** 最后一次回复出错且上次收尾后收到过子代理事件。工具调用不算收尾，用户中止算。 */
-function strandedFailure(ctx: ExtensionContext): Pick<Resume, "id" | "reason"> | undefined {
+function strandedFailure(ctx: ExtensionContext): StrandedFailure | undefined {
 	const branch = ctx.sessionManager.getBranch();
-	let failure: Pick<Resume, "id" | "reason"> | undefined;
+	let failure: StrandedFailure | undefined;
 	let pending = false;
 	for (let i = branch.length - 1; i >= 0; i--) {
 		const entry = branch[i]!;
@@ -261,7 +265,7 @@ function strandedFailure(ctx: ExtensionContext): Pick<Resume, "id" | "reason"> |
 			const { stopReason, errorMessage } = entry.message;
 			if (!failure) {
 				if (stopReason !== "error" || !errorMessage) return undefined;
-				failure = { id: entry.id, reason: errorMessage };
+				failure = { id: entry.id, reason: errorMessage, timestamp: entry.timestamp };
 			} else if (stopReason !== "error" && stopReason !== "toolUse") return undefined;
 		}
 		if (pending && failure) return failure;
