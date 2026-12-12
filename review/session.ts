@@ -1,4 +1,4 @@
-import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ModelAtom, ModelChain } from "../config.js";
 import { routePause, type ChainPause } from "../model-route.js";
 import { msg } from "../messages.js";
@@ -18,6 +18,7 @@ export interface ReviewModelConfig {
 	models: ModelChain;
 	tools: string[];
 	timeoutMs: number;
+	recordUsage?: (message: AssistantMessage) => void;
 }
 
 interface ReviewSessionRequest {
@@ -64,14 +65,15 @@ export async function runReviewSession(
 
 	let finalText: string | undefined;
 	let finalError: string | undefined;
-	const unsubscribe = spawned.session.subscribe((event) => {
-		const assistant = assistantMessage(event);
-		if (assistant) {
-			finalText = textOf(assistant.content);
-			finalError = assistant.stopReason === "length" ? msg.outputTruncated
-				: assistant.stopReason === "error" ? assistant.errorMessage || "model error"
-				: undefined;
-		}
+	// 只按 message_end 记一次。agent_end 会再带上这些回复，取消时的最后一条回复可能在 dispose 中才到。
+	spawned.session.subscribe((event) => {
+		if (event.type !== "message_end" || event.message.role !== "assistant") return;
+		const { message } = event;
+		config.recordUsage?.(message);
+		finalText = textOf(message.content);
+		finalError = message.stopReason === "length" ? msg.outputTruncated
+			: message.stopReason === "error" ? message.errorMessage || "model error"
+			: undefined;
 	});
 	let interrupted: "aborted" | "timeout" | undefined;
 	let wake!: () => void;
@@ -95,20 +97,8 @@ export async function runReviewSession(
 	} finally {
 		clearTimeout(timeout);
 		signal?.removeEventListener("abort", onAbort);
-		unsubscribe();
 		await spawned.dispose();
 	}
-}
-
-function assistantMessage(event: AgentSessionEvent): {
-	role?: string;
-	content?: unknown;
-	stopReason?: string;
-	errorMessage?: string;
-} | undefined {
-	if (event.type === "message_end") return event.message.role === "assistant" ? event.message : undefined;
-	if (event.type !== "agent_end") return undefined;
-	return [...event.messages].reverse().find((message) => message.role === "assistant");
 }
 
 function clean(text: string): string {

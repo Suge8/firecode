@@ -282,8 +282,24 @@ export class Run {
 		this.action = { key, abort, done };
 	}
 
-	private modelConfig(models: ModelChain): ReviewModelConfig {
-		return { models, tools: this.config.tools, timeoutMs: this.config.timeoutMinutes * 60_000 };
+	private modelConfig(models: ModelChain, kind: "firecode-reviewer" | "firecode-advisor"): ReviewModelConfig {
+		const config = { models, tools: this.config.tools, timeoutMs: this.config.timeoutMinutes * 60_000 };
+		// Pi 1.8 起扩展可向所属会话追加独立用量。审查者与顾问只有内存会话，普通子代理已有自己的会话文件。
+		if (!("appendUsage" in this.pi) || typeof this.pi.appendUsage !== "function") return config;
+		const appendUsage = this.pi.appendUsage.bind(this.pi);
+		return {
+			...config,
+			recordUsage: ({ provider, model, responseModel, usage }) => {
+				if (!usage.totalTokens && !usage.cost.total) return;
+				try {
+					appendUsage({ kind, provider, model: responseModel ?? model, usage });
+				} catch (error) {
+					const warning = msg.notify.usageWriteFailed(errorText(error));
+					if (this.ctx.hasUI) this.ctx.ui.notify(warning, "warning");
+					else console.error(warning);
+				}
+			},
+		};
 	}
 
 	/** 开审那一刻取会话分支快照构造 prompt，所有审查者共用同一 prompt。 */
@@ -306,7 +322,7 @@ export class Run {
 	private async review(index: number, _slot: ReviewerSlot, prompt: PromptLayers, signal: AbortSignal): Promise<void> {
 		const lastVoter = this.state.history.findLast((round) => round.reviewers.some((item) => item.index === index && item.status !== "error"))
 			?.reviewers.find((item) => item.index === index)?.model;
-		const result = await runReviewer({ index, config: this.modelConfig(this.config.reviewers[index]), prompt, cwd: this.ctx.cwd, signal, pool: this.host.pool, lastVoter });
+		const result = await runReviewer({ index, config: this.modelConfig(this.config.reviewers[index], "firecode-reviewer"), prompt, cwd: this.ctx.cwd, signal, pool: this.host.pool, lastVoter });
 		if (!signal.aborted) this.dispatch({ type: "REVIEWER_SETTLED", index, result });
 	}
 
@@ -323,7 +339,7 @@ export class Run {
 				history: state.history,
 				round: state.round,
 			});
-			const result = await runAdvisor({ config: this.modelConfig(this.config.advisor), prompt, cwd: this.ctx.cwd, signal, pool: this.host.pool });
+			const result = await runAdvisor({ config: this.modelConfig(this.config.advisor, "firecode-advisor"), prompt, cwd: this.ctx.cwd, signal, pool: this.host.pool });
 			if (!signal.aborted) this.dispatch({ type: "ADVISOR_SETTLED", result });
 		} catch (error) {
 			if (!signal.aborted) this.dispatch({ type: "ADVISOR_SKIPPED", message: errorText(error) });
