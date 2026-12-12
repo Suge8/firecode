@@ -68,7 +68,7 @@ function hang(onStart?: () => void, onAbort?: () => void) {
 
 /** 入口把进程里唯一的池传给 registerReview；这里给每次注册一个新池。 */
 async function loadReviewModule(path: string, options?: Parameters<typeof loadFirecodeModule>[1]) {
-	const [review, spawn] = await Promise.all([loadFirecodeModule(path, options), loadFirecodeModule("spawn.js")]) as any[];
+	const [review, spawn] = await Promise.all([loadFirecodeModule(path, options), loadFirecodeModule("spawn.js", options)]) as any[];
 	return { ...review, registerReview: (pi: unknown, extra: object = {}) => review.registerReview(pi, new spawn.InProcessSessionPool(), extra) };
 }
 

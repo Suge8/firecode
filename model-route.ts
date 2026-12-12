@@ -12,9 +12,9 @@ interface Cooldown { failures: number; until: number; reason: string; transient:
 export interface Candidate { model: Model<Api>; thinking: ThinkingLevelValue; tier?: ServiceTier }
 /**
  * candidates 是最近一次选模型时的候选表：链暂停判定按它查冷却表，不再异步取可用模型。
- * failures 是最近一个任务里各模型最终失败的原文：新任务开始时清空，落定后留给读取方判断这次失败本身是否瞬时。
+ * 本任务有过不可恢复的失败就不自动续跑；别的任务随后更新共享冷却表也不改变这个判断。
  */
-interface RouteState { current?: Candidate; candidates?: Candidate[]; failures?: string[] }
+interface RouteState { current?: Candidate; candidates?: Candidate[]; permanentFailure?: boolean }
 const cooldowns = processShared("model-cooldowns", () => new Map<string, Cooldown>());
 const routes = processShared("physical-models", () => new Map<string, RouteState>());
 export function physicalModel(model: Model<Api> | undefined): Model<Api> | undefined {
@@ -39,27 +39,25 @@ export function followRoute(settings: SettingsManager): SettingsManager {
 }
 
 /** 模型失败后记一次冷却：连续第 n 次失败按阶梯或报错里的重置时刻决定何时再选它。 */
-function coolDown(model: Model<Api>, reason: string, ladder: readonly number[]): void {
+function coolDown(model: Model<Api>, reason: string, ladder: readonly number[]): Cooldown {
 	const name = key(model);
-	const failures = (cooldowns.get(name)?.failures ?? 0) + 1;
-	cooldowns.set(name, { failures, reason, until: retryAt(reason, failures, ladder), transient: transientFailure(reason) });
+	const cooldown = failureCooldown(reason, (cooldowns.get(name)?.failures ?? 0) + 1, ladder);
+	cooldowns.set(name, cooldown);
+	return cooldown;
 }
 
-/**
- * 宿主分类器之外的瞬时网络错误：Bun fetch 断网时报 “Unable to connect…” 与 ECONNRESET 一类系统错误码，宿主的模式表不认；
- * 不补上它们，断网就会被当成要人处理的失败，恢复后没人续跑。
- */
-const NETWORK_ERROR = /unable to connect|\beconn(?:reset|refused|aborted)\b|\benetunreach\b|\behostunreach\b|\betimedout\b/iu;
+const NETWORK_ERROR = /unable to connect|\b(?:enetunreach|ehostunreach)\b/iu;
 
-/** 失败会不会自己过去：宿主判为可重试的、宿主漏掉的断网错误，或报错写明了额度重置时刻。 */
-export function transientFailure(reason: string): boolean {
+/** 同一次判定决定能否自动恢复和何时重试，过了重置时刻也不重新分类。 */
+export function failureCooldown(reason: string, failures: number, ladder: readonly number[]): Cooldown {
+	const now = Date.now();
+	const reset = resetTime(reason, now);
 	const message = { role: "assistant", stopReason: "error", errorMessage: reason } as AssistantMessage;
-	return isRetryableAssistantError(message) || NETWORK_ERROR.test(reason) || resetTime(reason, Date.now()) !== undefined;
-}
-
-/** 第 failures 次连续失败后何时再试：报错写明的重置时刻优先，否则按冷却阶梯（Timing.cooldownMs）。 */
-export function retryAt(reason: string, failures: number, ladder: readonly number[], now = Date.now()): number {
-	return resetTime(reason, now) ?? now + ladder[Math.min(failures, ladder.length) - 1]!;
+	return {
+		reason, failures,
+		transient: reset !== undefined || isRetryableAssistantError(message) || NETWORK_ERROR.test(reason),
+		until: reset ?? now + ladder[Math.min(failures, ladder.length) - 1]!,
+	};
 }
 
 /** 整条链暂时不可用：最早恢复的瞬时失败候选的时刻与原因。 */
@@ -74,7 +72,7 @@ export interface ChainPause { until: number; reason: string }
 export function routePause(model: Model<Api> | undefined): ChainPause | undefined {
 	const state = model?.api === "pi-virtual" ? routes.get(key(model)) : undefined;
 	const list = state?.candidates;
-	if (!list?.length || state!.failures?.some((reason) => !transientFailure(reason))) return undefined;
+	if (!list?.length || state!.permanentFailure) return undefined;
 	const entries = list.map(({ model: candidate }) => cooldowns.get(key(candidate)));
 	if (entries.some((entry) => !entry)) return undefined;
 	const first = entries.filter((entry) => entry!.transient).sort((a, b) => a!.until - b!.until)[0];
@@ -284,8 +282,7 @@ export async function createModelRoute(
 		const name = key(model);
 		task.attempted.set(name, reason);
 		task.failure = reason;
-		state.failures = [...task.attempted.values()];
-		if (cool) coolDown(model, reason, ladder);
+		if (!cool || !coolDown(model, reason, ladder).transient) state.permanentFailure = true;
 	};
 	const choose = async (restart: boolean) => {
 		const list = await candidates(runtime, chain);
@@ -322,9 +319,19 @@ export async function createModelRoute(
 		pi.on("agent_start", () => {
 			if (task.phase !== "idle") return;
 			task = { phase: "pending", attempted: new Map() };
-			state.failures = undefined;
+			state.permanentFailure = false;
 		});
 		pi.on("agent_settled", () => { task = { phase: "idle" }; });
+		// Pi 在路由前用虚拟模型构造身份段；只修正本次请求的副本，保留未声明身份的提示。
+		pi.on("context_with_system", ({ messages }) => {
+			const current = state.current?.model;
+			if (!current) return;
+			for (const message of messages) {
+				if (message.role === "system" && message.sections?.model?.includes(provider)) {
+					message.sections.model = `<model>\n${msg.spawn.identity(key(current))}\n</model>`;
+				}
+			}
+		});
 		pi.on("before_provider_request", (event, ctx) => state.current && withTier(event.payload, state.current, sessionAuth(ctx)));
 		pi.on("message_end", (event) => {
 			const message = event.message;

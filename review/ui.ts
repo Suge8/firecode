@@ -14,6 +14,19 @@ import type { EditorComponent, EditorTheme, TUI } from "@earendil-works/pi-tui";
 import { clip } from "../format.js";
 import { msg } from "./messages.js";
 
+type EditorFactory = NonNullable<ReturnType<ExtensionContext["ui"]["getEditorComponent"]>>;
+const editors = new WeakMap<EditorFactory, ReviewEditor>();
+
+/** 宿主每次替换编辑器都从默认编辑器复制旧边框色与动作，自己的编辑器原地锁定。 */
+export function reviewable(create: (...args: Parameters<EditorFactory>) => ReviewEditor): EditorFactory {
+	const factory: EditorFactory = (...args) => {
+		const editor = create(...args);
+		editors.set(factory, editor);
+		return editor;
+	};
+	return factory;
+}
+
 /**
  * 审查等模型结论时（排队/审查中/顾问仲裁）接管编辑器：禁止输入，esc/Ctrl+C 随时取消。
  * 返回解锁函数，还原成锁定前的编辑器工厂（可能是别的扩展设置的自定义编辑器）。
@@ -24,29 +37,40 @@ import { msg } from "./messages.js";
  */
 function lockEditor(ctx: ExtensionContext, cancel: () => void): () => void {
 	const previous = ctx.ui.getEditorComponent();
-	ctx.ui.setEditorComponent((tui: TUI, theme: EditorTheme, keybindings: KeybindingsManager) => {
-		const frame = previous?.(tui, theme, keybindings) ?? new CustomEditor(tui, theme, keybindings);
-		return new ReviewEditor(tui, theme, keybindings, cancel, frame);
+	const editor = previous && editors.get(previous);
+	if (editor) return editor.lock(cancel);
+	ctx.ui.setEditorComponent((tui, theme, keys) => {
+		const locked = new ReviewEditor(tui, theme, keys, previous?.(tui, theme, keys));
+		locked.lock(cancel);
+		return locked;
 	});
 	return () => ctx.ui.setEditorComponent(previous);
 }
 
-/**
- * 审查期间的只读编辑器：输入区收起成一行暗色提示，上下边框取自 frame（锁定前的编辑器），
- * 外壳状态（审查进度、会话标题、模型）因此保持可见。
- */
-class ReviewEditor extends CustomEditor {
+export class ReviewEditor extends CustomEditor {
+	private cancel?: () => void;
+
 	constructor(
 		tui: TUI,
 		theme: EditorTheme,
 		private readonly keys: KeybindingsManager,
-		private readonly cancel: () => void,
-		private readonly frame: EditorComponent,
+		private readonly frame?: EditorComponent,
 	) {
 		super(tui, theme, keys);
+		if (frame instanceof CustomEditor) this.actionHandlers = frame.actionHandlers;
+	}
+
+	lock(cancel: () => void): () => void {
+		this.cancel = cancel;
+		this.tui.requestRender();
+		return () => {
+			this.cancel = undefined;
+			this.tui.requestRender();
+		};
 	}
 
 	override handleInput(data: string): void {
+		if (!this.cancel) return super.handleInput(data);
 		if (this.keys.matches(data, "app.interrupt") || this.keys.matches(data, "app.clear")) return this.cancel();
 		// 应用级按键（切模型、展开工具、退出……）与扩展快捷键照常工作；文字输入与提交一律吞掉：插话会污染本轮审查的会话证据。
 		if (this.onExtensionShortcut?.(data)) return;
@@ -57,7 +81,9 @@ class ReviewEditor extends CustomEditor {
 	}
 
 	override render(width: number): string[] {
-		const lines = this.frame.render(width);
+		if (!this.cancel) return super.render(width);
+		if (this.frame?.borderColor) this.frame.borderColor = this.borderColor;
+		const lines = this.frame?.render(width) ?? [this.renderTopBorder(width, 0), this.renderBottomBorder(width, 0)];
 		if (lines.length < 2) return [...lines];
 		const keys = this.keys.getKeys("app.interrupt").join("/").replaceAll("escape", "esc") || "esc";
 		const hint = clip(msg.ui.editorHint(keys), width, "end", "");

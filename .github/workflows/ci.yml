@@ -21,6 +21,11 @@ permissions:
 
 jobs:
   check:
+    strategy:
+      matrix:
+        pi: [minimum, development]
+    env:
+      FIRECODE_PI_TARGET: ${{ matrix.pi }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

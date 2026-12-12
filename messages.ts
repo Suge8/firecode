@@ -38,6 +38,7 @@ export const msg = defineMessages({
 			seedFailed: (path: string, reason: string) => `无法生成配置：${path}（${reason}）`,
 		},
 		spawn: {
+			identity: (model: string) => `你使用的模型是 ${model}。`,
 			modelUnavailable: (model: string) => `${model}：没有可用模型或凭据`,
 			modelFailed: (model: string, reason: string) => `${model}：${reason}`,
 			modelCooling: (model: string, reason: string, until: string) => `${model}：${reason}，恢复时间 ${until}`,
@@ -102,6 +103,7 @@ export const msg = defineMessages({
 			seedFailed: (path: string, reason: string) => `Could not generate config: ${path} (${reason})`,
 		},
 		spawn: {
+			identity: (model: string) => `You are powered by the model ${model}.`,
 			modelUnavailable: (model: string) => `${model}: no available model or credentials`,
 			modelFailed: (model: string, reason: string) => `${model}: ${reason}`,
 			modelCooling: (model: string, reason: string, until: string) => `${model}: ${reason}, resets at ${until}`,

@@ -8,7 +8,7 @@
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { deliver, inform, wrapEnvelope } from "../deliver.js";
-import { retryAt, transientFailure } from "../model-route.js";
+import { failureCooldown } from "../model-route.js";
 import { delayUntil, type Timing } from "../timing.js";
 import { MASTER_EVENT_TYPE, masterEvent } from "./event-format.js";
 import { msg } from "./messages.js";
@@ -54,6 +54,7 @@ export class Outbox {
 	private resumeTimer?: NodeJS.Timeout;
 	/** 连续几次补唤醒的回合仍以瞬时失败收场：冷却阶梯的序号；一次正常收尾归零。 */
 	private resumeFailures = 0;
+	private expected?: Resume;
 	private resumePending = false;
 	/** 补唤醒判定的序号：每次判定（setResuming）加一；补唤醒送达时序号没变才放掉 resuming，迟到的回执不盖过之后的判定。 */
 	private resumeJudged = 0;
@@ -125,14 +126,15 @@ export class Outbox {
 	resumeIfStranded(): void {
 		clearTimeout(this.resumeTimer);
 		this.resumeTimer = undefined;
-		const reason = strandedFailure(this.host.ctx);
-		this.setResuming(reason !== undefined);
-		if (reason === undefined) {
+		const resume = this.resumePlan();
+		this.expected = undefined;
+		this.setResuming(resume !== undefined);
+		if (!resume) {
 			this.resumeFailures = 0;
 			return;
 		}
 		this.resumeFailures++;
-		this.wakeAt(retryAt(reason, this.resumeFailures, this.host.timing.cooldownMs), reason);
+		this.wakeAt(resume);
 	}
 
 	/**
@@ -140,18 +142,28 @@ export class Outbox {
 	 * 这一回合若会留下待补的唤醒，要在落定之前就算在等，否则先闪出一次歇下。最终判定与计时仍归 resumeIfStranded。
 	 */
 	expectResume(): void {
-		if (strandedFailure(this.host.ctx) !== undefined) this.setResuming(true);
+		this.expected = this.resumePlan();
+		if (this.expected) this.setResuming(true);
 	}
 
-	/** 到 at 补唤醒：at 可能远超计时上限，提前触发就按同一个 at 重挂（不重算 retryAt，“N 分钟后重置”会随之后移）。 */
-	private wakeAt(at: number, reason: string): void {
+	private resumePlan(): Resume | undefined {
+		const failure = strandedFailure(this.host.ctx);
+		if (!failure) return undefined;
+		if (this.expected && this.expected.id === failure.id) return this.expected;
+		const cooldown = failureCooldown(failure.reason, this.resumeFailures + 1, this.host.timing.cooldownMs);
+		return cooldown.transient ? { ...failure, until: cooldown.until } : undefined;
+	}
+
+	/** 到重置时刻补唤醒：超过计时上限就按同一时刻重挂（“N 分钟后重置”会随之后移）。 */
+	private wakeAt(resume: Resume): void {
+		const { until: at, reason } = resume;
 		this.resumeTimer = setTimeout(() => {
 			this.resumeTimer = undefined;
 			const { host } = this;
 			if (this.closed) return;
-			if (Date.now() < at) return this.wakeAt(at, reason);
+			if (Date.now() < at) return this.wakeAt(resume);
 			// 忙着就不补：那个回合落定时会再判一次。
-			if (!host.ctx.isIdle() || strandedFailure(host.ctx) === undefined) return this.setResuming(false);
+			if (!host.ctx.isIdle() || strandedFailure(host.ctx)?.id !== resume.id) return this.setResuming(false);
 			const content = wrapEnvelope("firecode_master_event", masterEvent.masterResume(reason).body);
 			const judged = this.resumeJudged;
 			deliver(host.pi, host.ctx, { customType: MASTER_EVENT_TYPE, content }, this.closing.signal).then(() => {
@@ -235,18 +247,26 @@ export class Outbox {
 	}
 }
 
-/**
- * 指挥官的最后一条回复是瞬时错误，且上一次完整收尾（stop；用户中止也算他已接手）之后收到过子代理事件：返回故障原文。
- * 中途的工具调用回复不算收尾——回合在处理事件的半路断掉，事件同样没处理完。
- */
-function strandedFailure(ctx: ExtensionContext): string | undefined {
+interface Resume { id: string; reason: string; until: number }
+
+/** 最后一次回复出错且上次收尾后收到过子代理事件。工具调用不算收尾，用户中止算。 */
+function strandedFailure(ctx: ExtensionContext): Pick<Resume, "id" | "reason"> | undefined {
 	const branch = ctx.sessionManager.getBranch();
-	const assistants = branch.flatMap((entry, index) => (entry.type === "message" && entry.message.role === "assistant" ? [{ index, message: entry.message }] : []));
-	const last = assistants.at(-1)?.message;
-	if (last?.stopReason !== "error" || !last.errorMessage || !transientFailure(last.errorMessage)) return undefined;
-	const answered = assistants.findLast(({ message }) => message.stopReason !== "error" && message.stopReason !== "toolUse")?.index ?? -1;
-	const pending = branch.slice(answered + 1).some((entry) => entry.type === "custom_message" && entry.customType === MASTER_EVENT_TYPE);
-	return pending ? last.errorMessage : undefined;
+	let failure: Pick<Resume, "id" | "reason"> | undefined;
+	let pending = false;
+	for (let i = branch.length - 1; i >= 0; i--) {
+		const entry = branch[i]!;
+		if (entry.type === "custom_message" && entry.customType === MASTER_EVENT_TYPE) pending = true;
+		if (entry.type === "message" && entry.message.role === "assistant") {
+			const { stopReason, errorMessage } = entry.message;
+			if (!failure) {
+				if (stopReason !== "error" || !errorMessage) return undefined;
+				failure = { id: entry.id, reason: errorMessage };
+			} else if (stopReason !== "error" && stopReason !== "toolUse") return undefined;
+		}
+		if (pending && failure) return failure;
+	}
+	return undefined;
 }
 
 function unackedEvents(ctx: ExtensionContext): PendingMasterEvent[] {
