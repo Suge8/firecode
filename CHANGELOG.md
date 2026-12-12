@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.20.0] - 2026-12-12
+
+### Added
+
+- On Pi 1.8 and later, `/tokens` includes the tokens and cost of independent reviewers and advisors. Each response counts once in the session that requested the review, including reviews of subagent work. The assistant request count stays the same. Earlier reviews cannot be backfilled.
+
+### Changed
+
+- Reviewers report a missed preparation step as a suggestion once they verify it had no effect on the work. Authorization, safety rules and explicit verification or acceptance requirements still apply.
+- For changes involving state transitions, reviewers now check when an operation actually finishes and whether earlier work can still change the result after an interruption, cancellation, retry or cleanup.
+
+### Fixed
+
+- Reviewers can see individual tool calls made inside Codemode scripts, including successful writes before a script failed and failed calls that the script caught. Incomplete records are marked as such.
+- The commander's review tool no longer promises another review after the final repair. With one review round configured, FireCode reviews once and hands any blocking findings back for a final repair.
+
 ## [1.19.0] - 2026-12-12
 
 ### Changed

@@ -109,6 +109,7 @@ export const msg = defineMessages({
 			cannotSealOld: (reason: string) => `fire-review 无法收口旧 checkpoint：${reason}`,
 			checkpointDamaged: (session: string) => `会话「${session}」的审查进度读不出来（存档已损坏），这场审查已作废，不会继续。需要审查请重新运行 /fire-review。`,
 			stepFailed: (reason: string) => `fire-review 步骤失败：${reason}`,
+			usageWriteFailed: (reason: string) => `未能记录审查用量，统计可能不完整。${reason}`,
 			checkpointWriteFailed: (reason: string) => `fire-review checkpoint 写入失败，已停止审查：${reason}`,
 			cannotSeal: "fire-review 无法写入终态，重启后可能恢复这场审查，到时按 esc 取消。",
 			cancelled: "审查已取消\n已按你的操作停止",
@@ -229,6 +230,8 @@ export const msg = defineMessages({
 			branchSummary: "分支摘要",
 			gap: (omitted: number) => `[证据预算省略了 ${omitted} 条中间消息]`,
 			failedCall: "（失败）",
+			unfinishedCall: "（外层调用结束时尚未完成）",
+			incompleteCalls: "[嵌套调用记录不完整，不能仅凭记录缺失认定某步未执行]",
 			sessionFile: "会话文件",
 			lineTruncated: (chars: number, where: string) => `…[截断，原文 ${chars} 字，完整原文在 ${where}]`,
 			messageTruncated: (chars: number, shown: number, where: string) =>
@@ -249,6 +252,7 @@ export const msg = defineMessages({
 			cannotSealOld: (reason: string) => `fire-review could not seal the old checkpoint: ${reason}`,
 			checkpointDamaged: (session: string) => `The review progress of session "${session}" cannot be read (the saved data is damaged). That review is void and will not continue. Run /fire-review again to review.`,
 			stepFailed: (reason: string) => `fire-review step failed: ${reason}`,
+			usageWriteFailed: (reason: string) => `Could not record review usage. Totals may be incomplete. ${reason}`,
 			checkpointWriteFailed: (reason: string) => `fire-review checkpoint write failed; review stopped: ${reason}`,
 			cannotSeal: "fire-review could not seal the checkpoint; a restart may resume this review — cancel it with esc.",
 			cancelled: "Review cancelled\nStopped by user",
@@ -372,6 +376,8 @@ export const msg = defineMessages({
 			branchSummary: "Branch summary",
 			gap: (omitted: number) => `[${omitted} intermediate message(s) omitted under the evidence budget]`,
 			failedCall: " (failed)",
+			unfinishedCall: " (unfinished when the parent call ended)",
+			incompleteCalls: "[Incomplete nested call record. A missing entry alone does not prove a step was skipped.]",
 			sessionFile: "the session file",
 			lineTruncated: (chars: number, where: string) => `…[truncated, ${chars} chars; full original in ${where}]`,
 			messageTruncated: (chars: number, shown: number, where: string) =>

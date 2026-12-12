@@ -22,7 +22,7 @@ From round 2 (the prompt carries the prior-findings list) the review is a re-che
 All rounds:
 - An advisor ruling attached to the prior list is a completed arbitration: items the advisor excluded, judged an intended design trade-off, or left for a decision must not be re-filed as-is; unless you hold new evidence that overturns the ruling (code changes or new failure output after the ruling), objections go to suggestions at most.
 - Same defect pattern: name the pattern and list every visible instance, and require the executor to fix them all at once; never report one instance per round.
-- At the hard limit the system pauses automatically and hands back to the user; never lower your scores to end the loop.
+- Never lower your scores to end the loop.
 
 ## Output contract
 
