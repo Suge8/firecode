@@ -63,8 +63,8 @@
 		"roles": {
 			"researcher": { "model": ["gpt-6.1-terra/high", "claude-sonnet-5-5/medium"], "use": "Read-only research: web search, docs and version lookups, reading long logs, locating unknown code; returns conclusions with sources" },
 			"junior": { "model": ["claude-sonnet-5-5/medium", "gpt-6.1-terra/medium"], "use": "When the user asks for parallel implementation, takes a piece with a clear spec and acceptance: implementation following existing patterns, local fixes" },
-			"engineer": { "model": ["claude-opus-5-5/medium", "gpt-6-astra/medium"], "use": "When the user asks for parallel implementation, takes a hard piece: cross-module work, concurrency, persistence, migrations, performance" },
-			"auditor": { "model": ["claude-opus-5-5/high", "gpt-6-astra/high"], "use": "Before a high-risk change is merged, checks work it took no part in: finds defects and proves each one with a failing test" }
+			"engineer": { "model": ["claude-opus-5-5/medium", "gpt-6.3-astra/medium"], "use": "When the user asks for parallel implementation, takes a hard piece: cross-module work, concurrency, persistence, migrations, performance" },
+			"auditor": { "model": ["claude-opus-5-5/low", "gpt-6.3-astra/low"], "use": "Before a high-risk change is merged, checks work it took no part in: finds defects and proves each one with a failing test" }
 		}
 	},
 
@@ -74,7 +74,7 @@
 	// A verdict from a later candidate is marked "fallback" on the card: fallback reviewers miss far more defects.
 	// The Claude tail is the reviewer for Claude-only subscriptions; Opus low finds about twice what Sonnet low does.
 	"review": {
-		"advisor": ["claude-opus-5-5/high", "gpt-6-astra/high"],
+		"advisor": ["claude-opus-5-5/high", "gpt-6.3-astra/high"],
 		"reviewers": [["gpt-6.1-terra/low", "claude-opus-5-5/low"]],
 		"maxRounds": 3, // every failed round is followed by a repair, and the last repair is not reviewed again; rounds past the third mostly add noise
 		"advisorAfterFailures": 2,

@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- The recommended config uses GPT 6.3 Astra as the fallback model, and the `auditor` role runs at low thinking: in our test, high found one more defect in nearly twice the time. Existing configs are not changed.
+
 ## [1.21.0] - 2026-12-22
 
 ### Added
