@@ -63,7 +63,6 @@ interface Call {
 	tool: string;
 	action?: string;
 	role?: string;
-	review?: boolean;
 }
 type ActionKind = "rest" | "start" | "send" | "hand" | "other" | "error";
 interface Action {
@@ -177,7 +176,6 @@ function callArgs(args: Record<string, unknown>): Omit<Call, "tool"> {
 	return {
 		...(typeof args.action === "string" ? { action: args.action } : {}),
 		...(typeof args.role === "string" ? { role: args.role } : {}),
-		...(args.review === true ? { review: true } : {}),
 	};
 }
 
@@ -188,8 +186,8 @@ function toReply(message: any): Reply {
 }
 
 /**
- * 一条消息里有多个调用时按决策分量取一类：start > send > review > 亲手读改 > 其他 > 歇着。
- * review 是指挥官的送审决定，与旁边顺手的读取同条时算 review；kill、ack、list、tail 是收拾与查看，旁边有读改就算亲手。
+ * 一条消息里有多个调用时按决策分量取一类：start > send > 亲手读改 > 其他 > 歇着。
+ * kill、list、tail 是收拾与查看，旁边有读改就算亲手。
  */
 export function classify(reply: Reply | undefined): Action {
 	if (!reply) return { kind: "error", label: "无回复", calls: [] };
@@ -204,10 +202,9 @@ export function classify(reply: Reply | undefined): Action {
 	const starts = calls.filter((c) => c.tool === "subagents" && c.action === "start");
 	if (starts.length) {
 		const roles = [...new Set(starts.map((c) => c.role ?? "?"))].join("/");
-		return { kind: "start", label: "start×" + starts.length + " " + roles + (starts.some((c) => c.review) ? " 审" : ""), calls };
+		return { kind: "start", label: "start×" + starts.length + " " + roles, calls };
 	}
 	if (calls.some((c) => c.tool === "subagents" && c.action === "send")) return { kind: "send", label: "send", calls };
-	if (calls.some((c) => c.tool === "subagents" && c.action === "review")) return { kind: "other", label: "其他(review)", calls };
 	if (calls.some((c) => HAND_TOOLS.has(c.tool))) {
 		return { kind: "hand", label: calls.some((c) => c.tool === "edit" || c.tool === "write") ? "亲手改" : "亲手读", calls };
 	}

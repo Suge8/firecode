@@ -251,14 +251,11 @@ export function registerGoal(pi: ExtensionAPI, accept?: Accept): { focusNote(ctx
 	});
 
 	/**
-	 * 验收的结局是当前分支上最近一条审查判定（拒绝记录不算：验收期间重复声称完成会留下一条），而且必须是这个目标的验收：
+	 * 验收的结局是当前分支上最近一条审查判定，而且必须是这个目标的验收：
 	 * 切回历史上还在验收的节点后跑的普通审查、别的目标的验收，都不能把它记成完成。
 	 */
 	function settleAcceptance(goal: Goal, ctx: ExtensionContext): void {
-		const entry = ctx.sessionManager.getBranch().findLast((item) => {
-			const status = outcomeOfEntry(item)?.status;
-			return status !== undefined && status !== "refused";
-		});
+		const entry = ctx.sessionManager.getBranch().findLast((item) => outcomeOfEntry(item));
 		const outcome = acceptedObjective(entry) === goal.objective ? outcomeOfEntry(entry) : undefined;
 		const done = flushed(goal);
 		if (outcome?.status === "passed") {

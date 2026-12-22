@@ -7,7 +7,6 @@
 import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { clip } from "../format.js";
-import { HEAT_COLORS, paint } from "../flame.js";
 
 /** 动作文字至少留这么宽才值得显示（一个字加省略号）。 */
 const MIN_ACTION_WIDTH = 4;
@@ -24,8 +23,8 @@ export interface ActivityRow {
 	role: string;
 	/** 当前动作；为空时只显示角色（如空闲行）。 */
 	action: string;
-	/** 当前动作的语气：审查金色，失败红色，未通过与被中断黄色。 */
-	tone?: "review" | "failed" | "warning";
+	/** 当前动作的语气：失败红色，被中断黄色。 */
+	tone?: "failed" | "warning";
 	/** 动作后追加的黄色提醒（卡住行的“无输出”）：比动作重要，宽度不够先换短写法，动作没信息就整段不显示。 */
 	note?: { full: string; short: string };
 	elapsed: string;
@@ -69,10 +68,9 @@ export function renderActivityRow(
 	const room = middleRoom(row, width, nameWidth);
 	if (room < 0) return clip(head, width, "end", "");
 	const paintAction = (text: string) =>
-		row.tone === "review" ? paint(HEAT_COLORS.gold, text)
-			: row.tone === "failed" ? theme.fg("error", text)
-				: row.tone === "warning" ? theme.fg("warning", text)
-					: theme.fg(color("muted"), text);
+		row.tone === "failed" ? theme.fg("error", text)
+			: row.tone === "warning" ? theme.fg("warning", text)
+				: theme.fg(color("muted"), text);
 	const actionRoom = showRole ? room - visibleWidth(row.role) - SEP.length : room;
 	const action = row.note ? withNote(row, actionRoom, paintAction, theme) : (
 		row.action && actionRoom >= MIN_ACTION_WIDTH ? paintAction(clip(row.action, actionRoom)) : "");

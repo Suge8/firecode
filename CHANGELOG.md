@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- The recommended config has an `auditor` role. Before a high-risk change is merged, the commander sends it to a sub-agent that took no part in writing it, names the commits, the rules the change must uphold and the outcomes it fears most, and asks for every defect as a failing test. After the fix, the same reviewer checks only the added commits. Existing configs are not changed: add the role yourself, or the commander picks the closest one.
+
+### Changed
+
+- The commander may give unrelated jobs to one sub-agent each, not only the pieces of a single job. Its instructions to a sub-agent now say what counts as done and which skills or project documents to read first.
+- `/fire-review` tells the reviewers that everything the task changed is under review: all commits on the branch plus uncommitted changes. Before, reviewers of a long session often looked at the latest commit only.
+
+### Removed
+
+- **Breaking:** the commander no longer runs `/fire-review` on its own. The `self_review` tool and the `review` and `ack` actions of `subagents` are gone, and so is the `review` flag on `start` and `send`. `/fire-review` and the check at the end of `/goal` work as before, in the main session only.
+- `firecode:subagents` no longer reports the states `review` and `rejected`.
+
 ## [1.20.0] - 2026-12-12
 
 ### Added

@@ -8,7 +8,7 @@ test("一条消息可含多个事件信封并逐个还原；夹带别的文字�
 		parseEnvelopes(text: string): { tag: string; body: string }[] | undefined;
 	};
 	const first = "a 已返回\n回复：\n完成\n\n含空行";
-	const second = "b 被中断\n会话与审查义务均已保留";
+	const second = "b 被中断\n会话已保留";
 	expect(parseEnvelopes([wrapEnvelope("firecode_master_event", first), wrapEnvelope("firecode_master_event", second)].join("\n\n"))).toEqual([
 		{ tag: "firecode_master_event", body: first },
 		{ tag: "firecode_master_event", body: second },

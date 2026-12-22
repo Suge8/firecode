@@ -33,7 +33,9 @@
 
 ## Fully automatic review and delivery
 
-Run `/fire-review` after a change. The commander sends high-risk changes (persistence, concurrency, migrations, auth) to review itself, without you asking. Up to five models you choose look for problems and score how often each one would bite and how bad it would be; the ones worth fixing go back to be fixed, the rest are listed for you, and the fix is reviewed again. It stops when the review passes, an advisor model calls it after repeated failures, or the rounds run out.
+Before a high-risk change (persistence, concurrency, migrations, auth) is merged, the commander sends it to a sub-agent that had no part in writing it. That reviewer has to prove each defect with a failing test; the author fixes them, and the same reviewer checks what was added.
+
+Run `/fire-review` whenever you want a review yourself. Up to five models you choose look for problems and score how often each one would bite and how bad it would be; the ones worth fixing go back to be fixed, the rest are listed for you, and the fix is reviewed again. It stops when the review passes, an advisor model calls it after repeated failures, or the rounds run out.
 
 <p align="center"><img alt="Round 1 fails, the agent fixes it, round 2 passes" src="https://raw.githubusercontent.com/Suge8/firecode/main/design/promo/review-loop.gif" width="760"></p>
 
@@ -65,12 +67,12 @@ Built the Pi way: sub-agents add just two small tools, and review adds none. Her
 
 | | Sub-agent tools | Characters |
 | --- | --- | --- |
-| **FireCode** | 2 | **1,715** |
+| **FireCode** | 2 | **1,577** |
 | pi-subagents (0.77.0) | 2–3 | 1,561–4,918 |
 | omp (18.10.1) | 2 | 3,369 |
 | Codex CLI (0.162.1) | 5–6 | 5,045–9,641 |
 
-<sub>Tool definitions sent to the model (name, description and parameters), default settings. FireCode measured 2026-10-31; others 2026-10-12.</sub>
+<sub>Tool definitions sent to the model (name, description and parameters), default settings. FireCode measured 2026-12-22; others 2026-10-12.</sub>
 
 ## Also in the box
 

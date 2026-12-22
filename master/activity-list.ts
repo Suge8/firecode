@@ -1,11 +1,11 @@
 /**
- * 输入框上方的子代理活动列表：需要处理的（失败、未通过、被中断、卡住）置顶，然后在跑、审查与暂停（到时自动续跑），再合计已完成与空闲。
+ * 输入框上方的子代理活动列表：需要处理的（失败、被中断、卡住）置顶，然后在跑与暂停（到时自动续跑），再合计已完成与空闲。
  * 分组与行上的文字读 phase.ts 的相位，行布局在 activity.ts；这里只决定谁上榜、怎么排、哪些折叠、整表是否留角色，以及何时需要动画时钟。
  */
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { type ActivityRow as Row, nameWidthFor, renderActivityRow, roleFits } from "./activity.js";
-import { flame, HEAT_COLORS, onFrame, paint, phaseOf, reviewMark } from "../flame.js";
+import { flame, HEAT_COLORS, onFrame, paint, phaseOf } from "../flame.js";
 import { clip, formatDuration } from "../format.js";
 import { msg } from "./messages.js";
 import { quietMinutes, workerPhase, type ActivityFacts, type PhaseKind } from "./phase.js";
@@ -19,7 +19,6 @@ type Target = { toggle: Toggle } | { open: string };
 const STUCK_GLYPH = "◌";
 const INTERRUPTED_GLYPH = "‖";
 const PAUSED_GLYPH = "‥";
-const REJECTED_GLYPH = "✗";
 /** 可见行数下限；终端每 6 行再容纳一条在跑的行。 */
 const MIN_ROWS = 4;
 const ROWS_PER_ACTIVITY = 6;
@@ -44,19 +43,18 @@ export function visibleRows(terminalRows: number | undefined): number {
 
 interface Groups {
 	failed: Row[];
-	rejected: Row[];
 	interrupted: Row[];
 	stuck: Row[];
 	running: Row[];
 	done: Row[];
-	/** 空闲且本进程内没有落定结局的（resume 恢复的、ack 过的）。 */
+	/** 空闲且本进程内没有落定结局的（reload 恢复的）。 */
 	idle: Row[];
-	/** 有行在动：在跑、审查、卡住（耗时仍在走），需要动画时钟；落定行静止。 */
+	/** 有行在动：在跑、卡住（耗时仍在走），需要动画时钟；落定行静止。 */
 	animating: boolean;
 }
 
 /** 有行在动（耗时仍在走）的分组：需要动画时钟。 */
-export const ANIMATING_KINDS: ReadonlySet<PhaseKind> = new Set(["stuck", "running", "review"]);
+export const ANIMATING_KINDS: ReadonlySet<PhaseKind> = new Set(["stuck", "running"]);
 
 /** 一个子代理的行状态：所在分组与这一行（标记、动作、耗时）。index 是它在 facts.workers 里的位置（决定火苗相位）。 */
 export function rowState(facts: ActivityFacts, index: number, now: number, theme: Theme): { kind: PhaseKind; row: Row; summary?: string } {
@@ -68,7 +66,6 @@ export function rowState(facts: ActivityFacts, index: number, now: number, theme
 		// 右侧不放总耗时：要看的是“多久没输出”，两个时长并排（“5m 无输出 5m13s”）只会看混。
 		case "stuck": return { kind, row: { ...base, elapsed: "", mark: theme.fg("warning", STUCK_GLYPH), note: silentNote(quietMinutes(quietMs!)) } };
 		case "running": return { kind, summary, row: { ...base, mark: flame(1, flamePhase) } };
-		case "review": return { kind, row: { ...base, mark: reviewMark(flamePhase), tone: "review" } };
 		// 静止的一行：没有在跑的耗时，等的是续跑时刻。
 		case "paused": return { kind, row: { ...base, elapsed: "", mark: theme.fg("dim", PAUSED_GLYPH), settled: true } };
 		// 组名已经说了“空闲”，展开行只列谁。
@@ -77,18 +74,17 @@ export function rowState(facts: ActivityFacts, index: number, now: number, theme
 			const settled = { ...base, elapsed: startedAt === undefined ? "" : duration(settledAt! - startedAt), settled: true };
 			if (kind === "done") return { kind, row: { ...settled, mark: DONE_MARK } };
 			if (kind === "interrupted") return { kind, row: { ...settled, mark: theme.fg("warning", INTERRUPTED_GLYPH), tone: "warning" } };
-			if (kind === "rejected") return { kind, row: { ...settled, mark: theme.fg("warning", REJECTED_GLYPH), tone: "warning" } };
 			return { kind, row: { ...settled, mark: FAILED_MARK, tone: "failed" } };
 		}
 	}
 }
 
 function group(facts: ActivityFacts, now: number, theme: Theme): Groups {
-	const groups: Groups = { failed: [], rejected: [], interrupted: [], stuck: [], running: [], done: [], idle: [], animating: false };
+	const groups: Groups = { failed: [], interrupted: [], stuck: [], running: [], done: [], idle: [], animating: false };
 	for (let index = 0; index < facts.workers.length; index++) {
 		const { kind, row } = rowState(facts, index, now, theme);
 		groups.animating ||= ANIMATING_KINDS.has(kind);
-		groups[kind === "review" || kind === "paused" ? "running" : kind].push(row);
+		groups[kind === "paused" ? "running" : kind].push(row);
 	}
 	return groups;
 }
@@ -101,8 +97,8 @@ interface Folding {
 }
 
 /** 需要处理的永远可见、不计入上限；上限只约束在跑的行，超出折成可点击的“+N 个在跑”。 */
-function layout({ failed, rejected, interrupted, stuck, running, done, idle }: Groups, folding: Folding, theme: Theme): Line[] {
-	const lines: Line[] = [...failed, ...rejected, ...interrupted, ...stuck].map((row) => ({ row }));
+function layout({ failed, interrupted, stuck, running, done, idle }: Groups, folding: Folding, theme: Theme): Line[] {
+	const lines: Line[] = [...failed, ...interrupted, ...stuck].map((row) => ({ row }));
 	const idleMark = theme.fg("dim", IDLE_GLYPH);
 	const names = (rows: readonly Row[], open: boolean) => (open ? [] : rows.map((row) => row.name));
 	const overflow = running.length > folding.limit;

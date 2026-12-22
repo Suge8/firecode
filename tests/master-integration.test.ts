@@ -19,12 +19,12 @@ import {
 } from "./loader.ts";
 
 const { fauxAssistantMessage, fauxToolCall } = await import(PI_AI_COMPAT_URL) as any;
+const REVIEW_PASS = "PASS\n核对完毕。\n证据：文件=a.ts；命令=bun test";
 const { KeybindingsManager } = await import(new URL("./core/keybindings.ts", PI_CODING_AGENT_URL).href);
 const TEST_ROLES = {
 	工程师: { model: "test/worker/medium", use: "测试" },
 	设计师: { model: "test/worker-2/high", use: "切换测试" },
 };
-const TIMEOUT_DETAILS = "模型 1 · test/reviewer\n审查会话超时，未在时限内返回有效输出。";
 const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
 
 let faux: any;
@@ -35,7 +35,6 @@ afterEach(async () => {
 	stopSentenceBreaks?.();
 	stopSentenceBreaks = undefined;
 	setSystemTime();
-	delete (globalThis as any).__pool;
 	faux?.unregister();
 	faux = undefined;
 	if (directory) await rm(directory, { recursive: true, force: true });
@@ -56,7 +55,7 @@ test("省略供应商的模型原子能派给可用来源", async () => {
 test("新会话默认激活 subagents；autoActivate false 时不注入，仍可手动启动", async () => {
 	const harness = await setup(false);
 	await harness.emit("session_start", {});
-	expect(harness.activeTools).toEqual(["read", "bash", "edit", "write", "subagents", "subagents_list", "self_review"]);
+	expect(harness.activeTools).toEqual(["read", "bash", "edit", "write", "subagents", "subagents_list"]);
 	const off = await setup(false, { autoActivate: false });
 	await off.emit("session_start", {});
 	expect(off.activeTools).toEqual(["read", "bash", "edit", "write"]);
@@ -524,7 +523,7 @@ test("视图里直接派的运行落定后：事件注明视图来源并带原�
 	expect(harness.turns).toHaveLength(1);
 });
 
-test("会话重载时在跑的子代理：恢复后指挥官收到一次提醒，ack 后不再来", async () => {
+test("会话重载时在跑的子代理：恢复后指挥官收到一次提醒，之后不再来", async () => {
 	const harness = await setup(false, { timing: { interruptResumeMs: 10 } });
 	const { masterStatePath } = await loadFirecodeModule("master/state.js") as any;
 	const path = masterStatePath(harness.agentDir, harness.sessionId);
@@ -536,7 +535,6 @@ test("会话重载时在跑的子代理：恢复后指挥官收到一次提醒�
 	await until(() => harness.messages.length > 0);
 	expect(harness.messages).toHaveLength(1);
 	expect(harness.messages[0].message.content).toContain("reloaded");
-	await harness.execute({ action: "ack", worker: "reloaded" });
 	await Bun.sleep(50);
 	expect(harness.messages).toHaveLength(1);
 	await harness.command("");
@@ -617,7 +615,7 @@ test("Worker 的 cwd 已不存在且 send 没带 cwd：明确报错并提示带 
 	expect((await harness.list().then((result) => result.details as any)).workers[0].status).toBe("idle");
 });
 
-test("活动列表：失败行留到 ack，完成的合进“✓ N 个已完成”留到 kill", async () => {
+test("活动列表：失败行与合进“✓ N 个已完成”的都留到 kill", async () => {
 	const harness = await setup();
 	faux.setResponses([async () => { throw new Error("quota exhausted"); }, fauxAssistantMessage("完成")]);
 	let delivered = new Promise<void>((resolve) => { harness.onMessage = () => resolve(); });
@@ -631,12 +629,10 @@ test("活动列表：失败行留到 ack，完成的合进“✓ N 个已完成�
 		expect.stringMatching(/^ {2}✓ +1 个已完成/u),
 	]);
 
-	await harness.execute({ action: "ack", worker: "broken" });
-	await harness.execute({ action: "ack", worker: "fine" });
-	// 发落后的失败行离开置顶组，子代理仍在池里，合进“N 个空闲”。
-	expect(harness.activity()).toEqual([expect.stringMatching(/^ {2}✓ +1 个已完成/u), expect.stringMatching(/^ {2}\S +1 个空闲/u)]);
+	await harness.execute({ action: "kill", worker: "broken" });
+	expect(harness.activity()).toEqual([expect.stringMatching(/^ {2}✓ +1 个已完成/u)]);
 	await harness.execute({ action: "kill", worker: "fine" });
-	expect(harness.activity()).toEqual([expect.stringMatching(/^ {2}\S +1 个空闲/u)]);
+	expect(harness.activity()).toEqual([]);
 });
 
 test("第 16 个在飞 Worker 被 admission 拒绝并回报当前清单", async () => {
@@ -656,89 +652,6 @@ test("第 16 个在飞 Worker 被 admission 拒绝并回报当前清单", async 
 	const delivered = new Promise<void>((resolve) => { harness.onMessage = () => resolve(); });
 	release();
 	await delivered;
-});
-
-test("fire-review 不可用时拒绝 start/send 挂审查义务", async () => {
-	const harness = await setup();
-	await expect(harness.execute({
-		action: "start", worker: "blocked-review", prompt: "实现", role: "工程师", review: true,
-	})).rejects.toThrow("fire-review 已关闭");
-	faux.setResponses([fauxAssistantMessage("完成")]);
-	const delivered = new Promise<void>((resolve) => { harness.onMessage = () => resolve(); });
-	await harness.execute({
-		action: "start", worker: "plain", prompt: "实现", role: "工程师",
-	});
-	await delivered;
-	await expect(harness.execute({ action: "send", worker: "plain", prompt: "加审查义务", review: true }))
-		.rejects.toThrow("fire-review 已关闭");
-});
-
-test("审查义务只能经显式 review 履行，未履行拒绝 ack，kill 随票删除", async () => {
-	const harness = await setup(true, { review: true, mockReview: true });
-	faux.setResponses([fauxAssistantMessage("实现完成"), fauxAssistantMessage("待删除")]);
-	let delivered = new Promise<void>((resolve) => { harness.onMessage = () => resolve(); });
-	await harness.execute({
-		action: "start", worker: "obligation", prompt: "实现", role: "工程师", review: true,
-	});
-	await delivered;
-	expect(harness.messages).toHaveLength(1);
-	expect(harness.messages[0].message.content).toContain("此票有审查义务");
-	await expect(harness.execute({ action: "ack", worker: "obligation" })).rejects.toThrow("完成 review 后才能 ack");
-
-	delivered = new Promise<void>((resolve) => { harness.onMessage = () => resolve(); });
-	await harness.execute({ action: "review", worker: "obligation" });
-	await delivered;
-	expect(harness.messages).toHaveLength(2);
-	expect(titleOf(harness.messages[1].message.content)).toBe("obligation 审查通过（1 轮）");
-	await harness.execute({ action: "ack", worker: "obligation" });
-
-	delivered = new Promise<void>((resolve) => { harness.onMessage = () => resolve(); });
-	await harness.execute({
-		action: "start", worker: "discard-obligation", prompt: "实现", role: "工程师", review: true,
-	});
-	await delivered;
-	await harness.execute({ action: "kill", worker: "discard-obligation" });
-	expect((await harness.list().then((result) => result.details as any)).workers)
-		.not.toContainEqual(expect.objectContaining({ name: "discard-obligation" }));
-});
-
-test("审查以基础设施故障落定时把该轮原因带给指挥官", async () => {
-	const harness = await setup(true, { review: true, mockReview: true, reviewTimeout: true });
-	faux.setResponses([fauxAssistantMessage("实现完成"), fauxAssistantMessage("审查未完成")]);
-	let delivered = new Promise<void>((resolve) => { harness.onMessage = () => resolve(); });
-	await harness.execute({
-		action: "start", worker: "timed-out", prompt: "实现", role: "工程师", review: true,
-	});
-	await delivered;
-
-	delivered = new Promise<void>((resolve) => { harness.onMessage = () => resolve(); });
-	await harness.execute({ action: "review", worker: "timed-out" });
-	await delivered;
-
-	expect(titleOf(harness.messages[1].message.content)).toBe("timed-out 审查未完成");
-	expect(harness.messages[1].message.content).toContain("timed-out 审查未完成\n错误：\n");
-	expect(harness.messages[1].message.content).toContain(TIMEOUT_DETAILS);
-});
-
-// 实际案例：配置里残留 review.language 被判未知字段，Worker 里没有 UI，拒绝原因曾无处可读，指挥官只看到“审查未启动”。
-test("review 命令因配置问题拒绝启动时，拒绝原因原样回到指挥官", async () => {
-	const harness = await setup(true, { review: true, workerReview: { review: { ...TEST_REVIEW_CONFIG, language: "zh" } } });
-	faux.setResponses([fauxAssistantMessage("实现完成")]);
-	let delivered = new Promise<void>((resolve) => { harness.onMessage = () => resolve(); });
-	await harness.execute({
-		action: "start", worker: "refused", prompt: "实现", role: "工程师", review: true,
-	});
-	await delivered;
-
-	delivered = new Promise<void>((resolve) => { harness.onMessage = () => resolve(); });
-	await harness.execute({ action: "review", worker: "refused" });
-	await delivered;
-	const content = harness.messages.at(-1).message.content as string;
-	expect(titleOf(content)).toBe("refused 审查未完成");
-	expect(content).toContain("未知字段 review.language");
-	expect(content).not.toContain("审查未启动");
-	const worker = (await harness.list().then((result) => result.details as any)).workers[0];
-	expect(worker).toMatchObject({ status: "idle", reviewNeeded: true });
 });
 
 const CLOCK = Date.UTC(2030, 0, 1);
@@ -829,13 +742,13 @@ test("send 对冷 Worker 透明复活、省略角色沿用、显式角色原地�
 	expect(eventTitles(harness).filter((title: string) => title.includes("已切换模型"))).toEqual([]);
 });
 
-test("Worker 会话只注册 checkout 守卫：不暴露 Master 工具面，也没有横幅、工具渲染、用量命令等交互主会话功能", async () => {
+test("Worker 会话只注册 checkout 守卫：不暴露 Master 工具面，也没有 /fire-review、横幅、工具渲染、用量命令等主会话功能", async () => {
 	directory = await mkdtemp(join(tmpdir(), "firecode-worker-guard-"));
 	const cwd = join(directory, "checkout");
 	await mkdir(cwd);
 	const { registerFirecode } = await loadFirecodeModule("index.ts", {
 		configJsonc: JSON.stringify({
-			features: await featuresOnly("master", "header", "tools", "stats"),
+			features: await featuresOnly("master", "review", "header", "tools", "stats"),
 			review: TEST_REVIEW_CONFIG,
 			master: { roles: TEST_ROLES },
 		}),
@@ -910,101 +823,6 @@ test("有子代理在跑时同意关闭：确认后才关，子代理被中断�
 	await harness.command("");
 });
 
-const REVIEW_FAIL = "核对了 a.ts。\n证据：文件=a.ts；命令=bun test\n## 发现 1\n- 发生条件: 每次\n- 频率: 10\n- 影响: 5\n- 问题: x\n- 证据: a.ts\n- 违反的约定与期望行为: y\n- 验证命令: bun test";
-const REVIEW_PASS = "PASS\n核对完毕。\n证据：文件=a.ts；命令=bun test";
-
-test.each([
-	["审查的修复回合", [REVIEW_FAIL]],
-	["审查者整轮", []],
-])("%s撞上 429 限流：审查暂停，到时自动重新发起审查并通过，审查义务消除，指挥官只收到一次审查终态", async (_where, beforeLimit) => {
-	const harness = await setup(true, { review: true, workerReview: { review: TEST_REVIEW_CONFIG } });
-	await writeFile(join(harness.agentDir, "settings.json"), JSON.stringify({ retry: { enabled: false } }));
-	faux.setResponses([
-		fauxAssistantMessage("实现完成"),
-		...beforeLimit.map((text) => fauxAssistantMessage(text)),
-		fauxAssistantMessage("", { stopReason: "error", errorMessage: `429 Too Many Requests {"resets_in_seconds": 0.05}` }),
-		fauxAssistantMessage(REVIEW_PASS),
-		fauxAssistantMessage("审查通过"),
-	]);
-	await harness.execute({ action: "start", worker: "limit", prompt: "实现", role: "工程师", review: true });
-	await until(() => eventTitles(harness).includes("limit 已返回"));
-	await harness.execute({ action: "review", worker: "limit" });
-	await until(() => eventTitles(harness).some((title) => title.startsWith("limit 审查通过")), 15_000);
-	expect(eventTitles(harness)).toEqual(["limit 已返回", "limit 审查已暂停", "limit 审查通过（1 轮）"]);
-	expect((await harness.list().then((result) => result.details as any)).workers[0].reviewNeeded).toBeUndefined();
-	await harness.execute({ action: "ack", worker: "limit" });
-	await harness.command("");
-}, 20_000);
-
-test("修复回合最终错误向 Master 报告原文并保留审查轮", async () => {
-	const harness = await setup(true, { review: true, workerReview: { review: TEST_REVIEW_CONFIG } });
-	await writeFile(join(harness.agentDir, "settings.json"), JSON.stringify({ retry: { enabled: false } }));
-	const error = "供应商认证失败 401";
-	faux.setResponses([
-		fauxAssistantMessage("实现完成"),
-		fauxAssistantMessage(REVIEW_FAIL),
-		fauxAssistantMessage("", { stopReason: "error", errorMessage: error }),
-	]);
-	let delivered = new Promise<void>((resolve) => { harness.onMessage = () => resolve(); });
-	const started = await harness.execute({ action: "start", worker: "failed-review", prompt: "实现", role: "工程师", review: true });
-	await delivered;
-	delivered = new Promise<void>((resolve) => { harness.onMessage = () => resolve(); });
-	await harness.execute({ action: "review", worker: "failed-review" });
-	await delivered;
-	const content = harness.messages.at(-1).message.content;
-	expect(titleOf(content)).toBe("failed-review 审查未完成");
-	expect(content).toContain(error);
-	const { readReviewOutcome } = await loadFirecodeModule("review/outcome.js") as any;
-	expect(readReviewOutcome((started.details as any).worker.session)).toMatchObject({ status: "failed", rounds: 1, reason: expect.stringContaining(error) });
-	await harness.command("");
-}, 20_000);
-
-test("审查中的子代理被 interrupt：审查以取消收场，子代理回到 idle 带中断标记，审查义务仍在，可再 review", async () => {
-	const harness = await setup(true, { review: true, workerReview: { review: TEST_REVIEW_CONFIG } });
-	const { readReviewOutcome } = await loadFirecodeModule("review/outcome.js") as any;
-	let reviewerStarted!: () => void;
-	let started = new Promise<void>((resolve) => { reviewerStarted = resolve; });
-	const hangingReviewer = async (_context: any, options: any) => {
-		reviewerStarted();
-		await new Promise<void>((resolve) => options.signal.addEventListener("abort", () => resolve(), { once: true }));
-		return fauxAssistantMessage("已中止");
-	};
-	faux.setResponses([fauxAssistantMessage("实现完成"), hangingReviewer, hangingReviewer]);
-	let delivered = new Promise<void>((resolve) => { harness.onMessage = () => resolve(); });
-	const startedWorker = await harness.execute({ action: "start", worker: "judged", prompt: "实现", role: "工程师", review: true });
-	await delivered;
-	const sessionPath = (startedWorker.details as any).worker.session;
-	const state = async () => (await harness.list().then((result) => result.details as any)).workers[0];
-
-	await harness.execute({ action: "review", worker: "judged" });
-	await started;
-	expect(await state()).toMatchObject({ status: "reviewing" });
-
-	delivered = new Promise<void>((resolve) => { harness.onMessage = () => resolve(); });
-	await harness.execute({ action: "interrupt", worker: "judged" });
-	await delivered;
-	const content = harness.messages.at(-1).message.content as string;
-	expect(titleOf(content)).toBe("judged 审查被中断");
-	expect(content).toContain("审查义务均已保留");
-	// 不是失败：没有错误分节，活动列表是被中断的黄行。
-	expect(content).not.toContain("错误：");
-	expect(await state()).toMatchObject({ status: "idle", reviewNeeded: true, interruptedAt: expect.any(Number) });
-	// 审查以取消收场，终态 checkpoint 已写在子代理会话里。
-	expect(readReviewOutcome(sessionPath)).toMatchObject({ status: "cancelled" });
-	// 义务仍在：未履行不能 ack，但可以再 review，新一场审查是新的 run。
-	await expect(harness.execute({ action: "ack", worker: "judged" })).rejects.toThrow("审查义务");
-	started = new Promise<void>((resolve) => { reviewerStarted = resolve; });
-	await harness.execute({ action: "review", worker: "judged" });
-	await started;
-	expect(await state()).toMatchObject({ status: "reviewing" });
-
-	delivered = new Promise<void>((resolve) => { harness.onMessage = () => resolve(); });
-	await harness.execute({ action: "interrupt", worker: "judged" });
-	await delivered;
-	expect(titleOf(harness.messages.at(-1).message.content)).toBe("judged 审查被中断");
-	await harness.command("");
-});
-
 test("tail：错误在前，只取最后一条外部输入之后；热会话与已释放的冷会话读到同一份", async () => {
 	const harness = await setup(true, { timing: { idleSessionMs: 30 } });
 	faux.setResponses([
@@ -1057,12 +875,8 @@ test("投递失败后按退避自动重试：只提示一次，最终送达且�
 async function setup(activate = true, options: {
 	/** 缩短池的等待时限（pool.timing 是全插件唯一的时间注入点）。 */
 	timing?: Partial<Timing>;
+	/** 主会话的 /fire-review 可用。 */
 	review?: boolean;
-	mockReview?: boolean;
-	/** 子会话里装真实的 review，用这份顶层配置（含 review 节）加载：复现真实配置问题下的命令入口。 */
-	workerReview?: Record<string, unknown>;
-	/** mock 审查以超时终态落定：复现基础设施故障轮次。 */
-	reviewTimeout?: boolean;
 	autoActivate?: boolean;
 	/** 有界面：/fire-master 关闭时会弹确认，返回值由 confirmAnswer 决定。 */
 	confirmAnswer?: boolean;
@@ -1085,13 +899,6 @@ async function setup(activate = true, options: {
 	await mkdir(extensions);
 	await writeFile(join(extensions, "round-recorder.ts"),
 		`export { registerRoundRecorder as default } from ${JSON.stringify(await firecodeModulePath("round.ts"))};`);
-	if (options.mockReview)
-		await writeFile(join(extensions, "mock-review.ts"), mockReviewExtension(options.reviewTimeout === true));
-	if (options.workerReview) {
-		const configJsonc = JSON.stringify({ features: await featuresOnly("review"), ...options.workerReview });
-		await writeFile(join(extensions, "real-review.ts"),
-			`import { registerReview } from ${JSON.stringify(await firecodeModulePath("review/index.ts", { configJsonc }))};\nexport default function(pi) { registerReview(pi, globalThis.__pool); }`);
-	}
 	process.env.PI_CODING_AGENT_DIR = agentDir;
 	faux = await installFaux(agentDir, ["test/worker", "test/worker-2", "test/thinker", "test/reviewer", "test/advisor", "test/summary", "nokey/model"], ["nokey"], {}, ["test/thinker"]);
 	const { SessionManager, initTheme } = await import(PI_CODING_AGENT_URL) as any;
@@ -1110,7 +917,6 @@ async function setup(activate = true, options: {
 		}),
 	};
 	const module = await loadFirecodeModule("master/index.js", moduleOptions) as any;
-	(globalThis as any).__pool = pool;
 	const fake = fakePi();
 	const { commands, tools, sent: messages, appended, emitted } = fake;
 	/** 指挥官被唤醒开的回合：各记它的起始消息正文。 */
@@ -1273,34 +1079,6 @@ async function setup(activate = true, options: {
 		list: () => tools.get("subagents_list").execute("list", {}, undefined, undefined, ctx),
 		execute: (params: Record<string, unknown>) => tools.get("subagents").execute("call", params, undefined, undefined, ctx),
 	};
-}
-
-function mockReviewExtension(timeout: boolean): string {
-	const base = {
-		version: 9, runId: "mock-review-run", round: 1, focus: "", consecutiveFailures: 0, startedAt: 1, roundStartedAt: 1,
-	};
-	const reviewing = {
-		...base, phase: "reviewing", rounds: 0, last: null, updatedAt: 1,
-		slots: [{ result: null }],
-	};
-	const settled = {
-		...base, phase: "settled", end: timeout ? "error" : "passed", updatedAt: 2, rounds: 1,
-		last: timeout
-			? { round: 1, result: "error", error: TIMEOUT_DETAILS, elapsedMs: 1, reviewers: [{ index: 0, model: "test/reviewer", thinking: "high", status: "error", summary: "", details: "" }] }
-			: { round: 1, result: "passed", elapsedMs: 1, reviewers: [{ index: 0, model: "test/reviewer", thinking: "high", status: "passed", summary: "", details: "" }] },
-	};
-	return `export default function(pi) {
-		pi.registerCommand("fire-review", {
-			description: "mock review",
-			handler: () => {
-				// 与真实 review 一致：审查期间持有占用，会话因此算进行中，审查时长计入子代理的轮记录。
-				pi.events.emit("firecode:review", { active: true, progress: () => undefined });
-				pi.appendEntry("firecode-review-checkpoint", ${JSON.stringify(reviewing)});
-				pi.appendEntry("firecode-review-checkpoint", ${JSON.stringify(settled)});
-				pi.events.emit("firecode:review", { active: false });
-			},
-		});
-	}`;
 }
 
 function userText(context: any): string {

@@ -13,7 +13,6 @@ import { TASKS, taskById, type Task } from "./tasks.ts";
 interface Start {
 	worker?: string;
 	role?: string;
-	review?: boolean;
 	promptChars: number;
 }
 interface Decision {
@@ -60,7 +59,7 @@ function runOne(task: Task, variant: string, run: number, o: { steps: number; ti
 			const starts = probeStarts(probePath);
 			const result: Decision = {
 				task: task.id, run, reason,
-				starts: starts.map((r) => ({ worker: r.args.worker, role: r.args.role, review: r.args.review === true, promptChars: String(r.args.prompt ?? "").length })),
+				starts: starts.map((r) => ({ worker: r.args.worker, role: r.args.role, promptChars: String(r.args.prompt ?? "").length })),
 				decisionSec: ((starts[0]?.t ?? Date.now()) - (tAgent || t0)) / 1000,
 				cost: runCost(dir),
 			};
@@ -75,14 +74,13 @@ function verdict(task: Task, r: Decision): boolean {
 	if (r.reason.startsWith("error")) return false;
 	if (ideal.mode === "hand") return !r.starts.length;
 	if (r.starts.length < (ideal.mode === "parallel" ? 2 : 1)) return false;
-	if (ideal.review && !r.starts.some((s) => s.review)) return false;
 	return !ideal.roles || r.starts.some((s) => ideal.roles!.includes(s.role ?? ""));
 }
 
 function cell(task: Task, r: Decision | undefined): string {
 	if (!r) return "—";
 	const roles = [...new Set(r.starts.map((s) => s.role))].join("/");
-	const what = r.starts.length ? `委派×${r.starts.length} ${roles}${r.starts.some((s) => s.review) ? " 审" : ""}` : r.reason === "agent_end" ? "亲手（做完）" : r.reason === "edit" ? "亲手（动手改）" : "亲手†";
+	const what = r.starts.length ? `委派×${r.starts.length} ${roles}` : r.reason === "agent_end" ? "亲手（做完）" : r.reason === "edit" ? "亲手（动手改）" : "亲手†";
 	return `${verdict(task, r) ? "✓" : "✗"} ${what}<br>${r.decisionSec.toFixed(0)}s · $${r.cost.toFixed(2)}`;
 }
 

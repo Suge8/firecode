@@ -21,14 +21,10 @@ test("en：Master 事件信封被折叠行识别——失败色、耗时与子�
 
 test("en：Master 事件的标题与正文不含中文", async () => {
 	const { masterEvent } = await envelopeModules(EN);
-	const review = { status: "stopped", rounds: 3, advisorAdvice: "stop here" };
 	for (const produced of [
-		masterEvent.returned("a", "done", true, ["fix it"]),
-		masterEvent.failed("a", "boom", true),
-		masterEvent.interrupted("a", true),
-		masterEvent.review("a", { status: "passed", rounds: 2 }, ""),
-		masterEvent.review("a", review, "reply"),
-		masterEvent.review("a", { status: "none" }, ""),
+		masterEvent.returned("a", "done", ["fix it"]),
+		masterEvent.failed("a", "boom"),
+		masterEvent.interrupted("a"),
 		masterEvent.resumeReminder("a"),
 		masterEvent.stranded("a", ["x", "y"]),
 		masterEvent.extensionError("a", "~/ext/x.ts", "agent_start", "boom"),

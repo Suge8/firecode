@@ -49,6 +49,14 @@ test("格式不合法的档案明确失败，不当作空池", async () => {
 	}
 });
 
+test("载入时不在空闲的票回到空闲并记下被重载打断；1.20 及以前写下的在审票同样处理，不让整个池打不开", async () => {
+	await seed([worker, { ...other, status: "reviewing", reviewNeeded: true }]);
+	expect(new MasterStore(path).workers).toMatchObject([
+		{ name: worker.name, status: "idle", reloadInterrupted: true },
+		{ name: other.name, status: "idle", reloadInterrupted: true },
+	]);
+});
+
 test("每次变更以 0600 原子覆盖唯一状态文件；池变空（删最后一票、载入空池）就删文件", async () => {
 	await seed([]);
 	expect(await exists(path)).toBe(true);

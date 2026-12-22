@@ -5,7 +5,7 @@
  *    界面文件是下面列出的这几个；新文件默认按状态与调度算，新加界面文件要登记进 UI_FILES。
  * 3. 相对导入带 .js 扩展名（仓库约定，构建产物按它解析）。tsconfig 是 moduleResolution Bundler，tsc 接受无扩展名的
  *    相对导入，挡不住；所以由这里报错。前两条按解析后的文件判定，无扩展名、.ts 或绕道 ../master/ 的写法同样算边。
- * 4. master/ 读 review/ 只经 outcome.ts（接线处除外）：checkpoint 格式归 review 所有。
+ * 4. master/ 不 import review/：指挥官审改动是派子代理，不经 /fire-review。
  * 5. 插件源码里的禁用写法（BANNED），修法写在各条报错里。
  * 6. 提示词不点配置模板里的角色名：角色名由每个用户的配置决定。
  *
@@ -133,8 +133,8 @@ export function dependencyViolations(root: string): string[] {
 		...cycles(edges).map((cycle) => `依赖环：${cycle.map((name) => `master/${name}`).join(" → ")}`),
 		...edges.filter(({ from, to }) => from !== WIRING && !UI_FILES.has(from) && UI_FILES.has(to))
 			.map(({ from, to, line }) => `状态与调度文件 import 界面文件：master/${from}:${line} → master/${to}`),
-		...imports.filter(({ from, path }) => from !== WIRING && /\/review\//u.test(path) && !/\/review\/outcome(?:\.js|\.ts)?$/u.test(path))
-			.map(({ from, path, line }) => `master/ 读 review/ 只经 outcome.ts：master/${from}:${line} → "${path}"`),
+		...imports.filter(({ path }) => /\/review\//u.test(path))
+			.map(({ from, path, line }) => `master/ 不 import review/（指挥官审改动是派子代理）：master/${from}:${line} → "${path}"`),
 		...conventionViolations(root),
 		...promptViolations(root),
 	];

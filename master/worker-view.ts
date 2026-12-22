@@ -498,7 +498,7 @@ export class WorkerView implements Component, Focusable {
 		}
 	}
 
-	/** 只对在跑或审查中的子代理有意义；空闲的静默忽略（提示行也不会显示这个键）。 */
+	/** 只对在跑的子代理有意义；空闲的静默忽略（提示行也不会显示这个键）。 */
 	private async interrupt(): Promise<void> {
 		if (this.removed || (this.worker()?.status ?? "idle") === "idle") return;
 		try {

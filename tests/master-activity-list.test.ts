@@ -72,22 +72,20 @@ const interrupted = (name: string, agoMs = 2 * MINUTE): Spec =>
 const failed = (name: string, agoMs = 2 * MINUTE, note?: string): Spec =>
 	({ name, status: "idle", started: NOW - agoMs - 30_000, settled: [NOW - agoMs, "failed", note] });
 
-test("分组与顺序：失败、卡住置顶，然后在跑与审查，最后一行合计已完成", async () => {
+test("分组与顺序：失败、卡住置顶，然后在跑，最后一行合计已完成", async () => {
 	const view = await list([
 		{ name: "run-a", tool: "read", args: { path: "/p/src/a.ts" }, output: NOW - 1_000 },
 		done("done-a", MINUTE),
-		{ name: "rev-a", status: "reviewing", review: [2, 1, 3], output: NOW - 1_000 },
 		{ name: "stuck-a", started: NOW - 7 * MINUTE, output: NOW - 6 * MINUTE },
 		failed("fail-a"),
 		done("done-b", MINUTE),
 		{ name: "reloaded", status: "idle" },
 	], { limit: 10, now: NOW });
 	const text = view.text();
-	expect(names(text)).toEqual(["fail-a", "stuck-a", "run-a", "rev-a", "✓ 2 个已完成", "· 1 个空闲"]);
+	expect(names(text)).toEqual(["fail-a", "stuck-a", "run-a", "✓ 2 个已完成", "· 1 个空闲"]);
 	expect(text[0]).toMatch(/✗ fail-a .*失败/u);
 	expect(text[1]).toContain("思考中 · 6 分钟无输出");
 	expect(text[2]).toMatch(/run-a .*读取 \.\/src\/a\.ts/u);
-	expect(text[3]).toContain("审查第 2 轮 · 1/3 通过");
 });
 
 test("被中断不是失败：不画 ✗、写“被中断”，与失败、卡住同在置顶那一组（失败在前）", async () => {
