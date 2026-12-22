@@ -246,7 +246,18 @@ function load(path: string): { workers: WorkerRef[]; legacyVersion?: number } {
 		|| new Set(workers.map((worker) => worker.sessionPath)).size !== workers.length)
 		throw new Error(msg.state.invalidShape(path));
 	if (!workers.length) rmSync(path, { force: true });
-	return { workers: workers.sort(byLaunch) };
+	return { workers: workers.map(withoutReview).sort(byLaunch) };
+}
+
+/**
+ * 1.20 及以前指挥官会在子代理会话里跑审查，档案里留下在审（reviewing）、等着续审（resume.review）与审查义务（reviewNeeded）。
+ * 没审完的按在跑时被重载打断处理：回到空闲并提醒指挥官。续审不能当普通续跑：那会让子代理把已交付的活再做一遍。
+ */
+function withoutReview({ reviewNeeded: _needed, ...worker }: WorkerRef & { reviewNeeded?: boolean }): WorkerRef {
+	const { status, resume } = worker as { status: string; resume?: { review?: true } };
+	if (status !== "reviewing" && !resume?.review) return worker;
+	const { resume: _resume, ...rest } = worker;
+	return { ...rest, status: "working" };
 }
 
 function isResume(value: unknown): value is WorkerResume {
@@ -261,7 +272,7 @@ function isWorker(value: unknown): value is WorkerRef {
 	if (
 		typeof record.name !== "string" || !WORKER_NAME.test(record.name) ||
 		typeof record.role !== "string" || !record.role ||
-		// reviewing 是 1.20 及以前写下的在审状态：载入收敛回 idle，与在跑时被打断的同样处理。
+		// reviewing 只在 1.20 及以前的档案里，见 withoutReview。
 		(record.status !== "working" && record.status !== "idle" && record.status !== "reviewing") ||
 		typeof record.sessionPath !== "string" || !record.sessionPath
 	) return false;

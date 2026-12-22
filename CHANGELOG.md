@@ -15,7 +15,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Removed
 
-- **Breaking:** the commander no longer runs `/fire-review` on its own. The `self_review` tool and the `review` and `ack` actions of `subagents` are gone, and so is the `review` flag on `start` and `send`. `/fire-review` and the check at the end of `/goal` work as before, in the main session only.
+- **Breaking:** the commander no longer runs `/fire-review` on its own. The `self_review` tool and the `review` and `ack` actions of `subagents` are gone, and so is the `review` flag on `start` and `send`. `/fire-review` and the check at the end of `/goal` work as before, in the main session only. Sub-agents left under review or waiting to resume a review when you upgrade become idle, and the commander is told they were interrupted. Reviews already in old sessions still display.
 - `firecode:subagents` no longer reports the states `review` and `rejected`.
 
 ## [1.20.0] - 2026-12-12

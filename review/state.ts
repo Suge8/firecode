@@ -46,7 +46,7 @@ export interface ReviewerResult extends ModelAtom {
 	summary: string;
 	/** 全文：摘要+证据锚点、阻塞发现、需裁决与建议区（门槛以下的发现收在其中）/ error 的故障说明（模型链中各候选的原因）。 */
 	details: string;
-	/** 席位首选不可用、由链里的备用模型审出的票：备用模型漏检率高得多，它的结论在卡片与 Master 事件里都要标明。 */
+	/** 席位首选不可用、由链里的备用模型审出的票：备用模型漏检率高得多，它的结论在卡片里要标明。 */
 	fallback?: boolean;
 }
 
@@ -450,7 +450,7 @@ export function findingsOf(reviewers: ReviewerResult[]): string {
 	return sections(reviewers.filter((item) => item.status === "failed"));
 }
 
-/** 审查生命周期内：总结回合也算——占用标签持有到总结完成，Master 才不会在结果卡与总结之间的窗口提前结算、漏掉总结回复。 */
+/** 审查生命周期内：总结回合也算——占用标签持有到总结完成，会话才不会在结果卡与总结之间的窗口先歇下。 */
 export function isActive(state: ReviewState): boolean {
 	return state.phase !== "idle" && state.phase !== "settled";
 }

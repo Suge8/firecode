@@ -119,8 +119,8 @@ export const msg = defineMessages({
 			pool: (count: number, summary: string) => `池 ${count}：${summary}`,
 			noWorkers: "没有子代理",
 		},
-		/** 相位的状态词（phase.ts 的 PhaseKind）：活动列表之外的所有展示（全过程视图上横线、池查询、status）只用这一张表。 */
-		phase: { running: "运行中", stuck: "卡住", paused: "暂停", done: "完成", failed: "失败", interrupted: "被中断", idle: "空闲" },
+		/** 相位的状态词（phase.ts 的 PhaseKind）：活动列表之外的所有展示（全过程视图上横线、池查询、status）只用这一张表。review、rejected 只在 1.20 及以前会话的池查询结果里。 */
+		phase: { running: "运行中", stuck: "卡住", paused: "暂停", done: "完成", failed: "失败", interrupted: "被中断", idle: "空闲", review: "审查中", rejected: "未通过" },
 		activity: {
 			silentFull: (minutes: number) => `${minutes} 分钟无输出`,
 			silentShort: (minutes: number) => `${minutes}m 无输出`,
@@ -264,7 +264,7 @@ export const msg = defineMessages({
 			pool: (count: number, summary: string) => `Pool ${count}: ${summary}`,
 			noWorkers: "No Workers",
 		},
-		phase: { running: "Running", stuck: "Stuck", paused: "Paused", done: "Done", failed: "Failed", interrupted: "Interrupted", idle: "Idle" },
+		phase: { running: "Running", stuck: "Stuck", paused: "Paused", done: "Done", failed: "Failed", interrupted: "Interrupted", idle: "Idle", review: "Reviewing", rejected: "Not passed" },
 		activity: {
 			silentFull: (minutes: number) => `${minutes} min no output`,
 			silentShort: (minutes: number) => `${minutes}m no output`,

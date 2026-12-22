@@ -16,6 +16,7 @@ import { registerStats } from "./session/stats.js";
 import { registerStatusBar } from "./statusbar/index.js";
 import { registerToolRendering } from "./tools/index.js";
 import { registerGoal } from "./goal/index.js";
+import { registerCardRenderer } from "./review/card.js";
 import { registerReview } from "./review/index.js";
 import { registerWorkerGuard } from "./master/guard.js";
 import { registerMaster } from "./master/index.js";
@@ -75,6 +76,8 @@ export function registerFirecode(
 	// 子会话到此为止：不带 Master 本体（只注册 checkout 守卫）、/goal 与审查。级联抑制是代码规则，不靠进程环境；配置问题由主会话报。
 	if (subsession) {
 		if (config.features.master !== false) registerWorkerGuard(pi);
+		// 1.20 及以前子代理会话里也跑审查：打开它的全过程视图时，留下的结果卡照旧渲染。
+		registerCardRenderer(pi);
 		return;
 	}
 	// 注册顺序就是同一事件上各处理器的执行顺序，review 留在最后不动。
