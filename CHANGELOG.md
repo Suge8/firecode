@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- The commander keeps a sub-agent after using its result, so a follow-up question goes back to the one that already has the context. It removes old ones when you move on to an unrelated task. Before, it removed them as soon as it had answered, and a follow-up often started a new one from scratch.
 - The recommended config uses GPT 6.3 Astra as the fallback model, and the `auditor` role runs at low thinking: in our test, high found one more defect in nearly twice the time. Existing configs are not changed.
 
 ## [1.21.0] - 2026-12-22
