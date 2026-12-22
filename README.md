@@ -21,7 +21,7 @@
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
 </p>
 
-<p align="center"><img alt="Give it a task: sub-agents work in parallel, each result is reviewed, the rejected one is fixed, and the commander reviews the merged work before it reaches you" src="https://raw.githubusercontent.com/Suge8/firecode/main/design/promo/flow.gif" width="480"></p>
+<p align="center"><img alt="Give it a task: sub-agents work in parallel, each change is reviewed by someone who did not write it, the one that fails is fixed by its author, and the commander checks the merged work before it reaches you" src="https://raw.githubusercontent.com/Suge8/firecode/main/design/promo/flow.gif" width="480"></p>
 
 ## Why FireCode
 

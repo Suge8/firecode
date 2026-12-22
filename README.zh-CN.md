@@ -21,7 +21,7 @@
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
 </p>
 
-<p align="center"><img alt="说个任务：子代理并行干活，各自送审，没过的打回重修，指挥官汇总终审后才交到你手里" src="https://raw.githubusercontent.com/Suge8/firecode/main/design/promo/flow.zh.gif" width="480"></p>
+<p align="center"><img alt="说个任务：子代理并行干活，合并前换人来审，没过的打回给原作者修，指挥官终审后才交到你手里" src="https://raw.githubusercontent.com/Suge8/firecode/main/design/promo/flow.zh.gif" width="480"></p>
 
 ## 为什么用 FireCode
 

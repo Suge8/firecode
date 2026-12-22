@@ -4,9 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.21.0] - 2026-12-22
+
 ### Added
 
-- The recommended config has an `auditor` role. Before a high-risk change is merged, the commander sends it to a sub-agent that took no part in writing it, names the commits, the rules the change must uphold and the outcomes it fears most, and asks for every defect as a failing test. After the fix, the same reviewer checks only the added commits. Existing configs are not changed: add the role yourself, or the commander picks the closest one.
+- The recommended config has an `auditor` role. Before a high-risk change is merged, the commander sends it to a sub-agent that took no part in writing it, names the commits, the rules the change must uphold and the outcomes it fears most, and asks for every defect as a failing test. Only what the project's existing usage would run into has to change before merging, however rarely if it loses data; the rest is listed. After the fix, the same reviewer checks only the added commits. Existing configs are not changed: add the role yourself, or the commander picks the closest one.
 
 ### Changed
 
@@ -477,7 +479,10 @@ First stable release. npm is the only public distribution channel.
 - Watcher: one failed delivery drops that message only instead of disabling the watcher.
 - Fixed the OSC 133 marker landing mid-line after the user-message bar, and click-anchor drift when content fit on one screen.
 
-[Unreleased]: https://github.com/Suge8/firecode/compare/v1.18.0...HEAD
+[Unreleased]: https://github.com/Suge8/firecode/compare/v1.21.0...HEAD
+[1.21.0]: https://github.com/Suge8/firecode/compare/v1.20.0...v1.21.0
+[1.20.0]: https://github.com/Suge8/firecode/compare/v1.19.0...v1.20.0
+[1.19.0]: https://github.com/Suge8/firecode/compare/v1.18.0...v1.19.0
 [1.18.0]: https://github.com/Suge8/firecode/compare/v1.17.0...v1.18.0
 [1.17.0]: https://github.com/Suge8/firecode/compare/v1.16.0...v1.17.0
 [1.16.0]: https://github.com/Suge8/firecode/compare/v1.15.0...v1.16.0
