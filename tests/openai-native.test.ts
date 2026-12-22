@@ -62,11 +62,18 @@ function service() {
 	}) as typeof fetch;
 }
 
-async function fixture(provider = "openai", model = "gpt-6.1-terra") {
+const BACKGROUND_MODEL = "fixture-background";
+
+async function fixture(provider = "openai") {
 	const directory = mkdtempSync(join(tmpdir(), "firecode-native-e2e-"));
 	directories.push(directory);
 	const agentDir = join(directory, "agent");
 	mkdirSync(agentDir);
+	const model = "fixture-session";
+	const api = provider === "openai-codex" ? "openai-codex-responses" : "openai-responses";
+	writeFileSync(join(agentDir, "models.json"), JSON.stringify({
+		providers: { [provider]: { api, models: [{ id: model }, { id: BACKGROUND_MODEL }] } },
+	}));
 	writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { enabled: false, keepRecentTokens: 32, reserveTokens: 16384 }, retry: { enabled: false }, cacheWarming: "off" }));
 	const account = Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "fixture-account" } })).toString("base64url");
 	writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ [provider]: provider === "openai-codex"
@@ -118,8 +125,8 @@ function seed(session: any) {
 
 const wire = (request: any) => JSON.stringify(request.input);
 
-test.each([["openai", "gpt-6.1-terra"], ["openai-codex", "gpt-6.1-sol"]])("%s: edits/deletions stay projected through compaction, reopen and a second checkpoint", async (provider, model) => {
-	const f = await fixture(provider, model);
+test.each(["openai", "openai-codex"])("%s: edits/deletions stay projected through compaction, reopen and a second checkpoint", async (provider) => {
+	const f = await fixture(provider);
 	let { session } = await open(f);
 	seed(session);
 	const erased = append(session, "user", "ERASE-317 " + "discarded. ".repeat(400));
@@ -194,33 +201,33 @@ test("native failure after a checkpoint preserves history for manual and automat
 // 压缩钩子只有一个：原生压缩先决定，它接管的会话后台模型链不碰；原生只在首次自动压缩失败时退回普通摘要，那份摘要由后台链写。
 test("background configured: native compaction keeps its sessions, and its first automatic failure falls back to the background chain", async () => {
 	const f = await fixture();
-	const { session } = await open(f, undefined, { background: ["openai/gpt-5-mini/low"] });
+	const { session } = await open(f, undefined, { background: [`openai/${BACKGROUND_MODEL}/low`] });
 	seed(session);
 	incompleteHelper = true;
 	await expect(session.compact()).rejects.toThrow("cancelled");
-	expect(requests.some((request) => request.model === "gpt-5-mini")).toBe(false);
+	expect(requests.some((request) => request.model === BACKGROUND_MODEL)).toBe(false);
 	session.settingsManager.applyOverrides({ compaction: { enabled: true, keepRecentTokens: 32, reserveTokens: session.model.contextWindow - 64 } });
 	await session.prompt("Trigger compaction.");
 	const ordinary = requests.filter((request) => !request.context_management && wire(request).includes("LANTERN-5849") && wire(request).includes("<conversation>"));
-	expect(ordinary.map((request) => request.model)).toEqual(["gpt-5-mini"]);
+	expect(ordinary.map((request) => request.model)).toEqual([BACKGROUND_MODEL]);
 	incompleteHelper = false;
 	requests.length = 0;
-	const { session: fresh } = await open(await fixture(), undefined, { background: ["openai/gpt-5-mini/low"] });
+	const { session: fresh } = await open(await fixture(), undefined, { background: [`openai/${BACKGROUND_MODEL}/low`] });
 	seed(fresh);
 	const native = await fresh.compact();
 	expect(native.details.compactedWindow.map((item: any) => item.type)).toEqual(["compaction"]);
-	expect(requests.some((request) => request.model === "gpt-5-mini")).toBe(false);
+	expect(requests.some((request) => request.model === BACKGROUND_MODEL)).toBe(false);
 }, 20_000);
 
 // 后台请求不开会话，没有会话的请求钩子：原子里的加速档要随请求选项发出，起名（单请求）与摘要（流式）两条路径都带。
 test("a fast tier on a background atom is sent with that model's requests, the session name and the compaction summary alike", async () => {
-	const { session } = await open(await fixture(), undefined, { enabled: false, background: ["openai/gpt-5-mini/low/fast"], mode: "rpc" });
+	const { session } = await open(await fixture(), undefined, { enabled: false, background: [`openai/${BACKGROUND_MODEL}/low/fast`], mode: "rpc" });
 	await session.prompt("Name this session.");
-	await until(() => requests.some((request) => request.model === "gpt-5-mini"));
+	await until(() => requests.some((request) => request.model === BACKGROUND_MODEL));
 	seed(session);
 	await session.compact();
-	expect(requests.filter((request) => request.model === "gpt-5-mini").map((request) => request.service_tier)).toEqual(["priority", "priority"]);
-	expect(requests.filter((request) => request.model !== "gpt-5-mini").map((request) => request.service_tier)).toEqual([undefined]);
+	expect(requests.filter((request) => request.model === BACKGROUND_MODEL).map((request) => request.service_tier)).toEqual(["priority", "priority"]);
+	expect(requests.filter((request) => request.model !== BACKGROUND_MODEL).map((request) => request.service_tier)).toEqual([undefined]);
 }, 20_000);
 
 test.each(["model", "native", "feature"])("%s cannot silently replace a native window with placeholder history", async (mode) => {
@@ -231,7 +238,7 @@ test.each(["model", "native", "feature"])("%s cannot silently replace a native w
 	const path = session.sessionManager.getSessionFile();
 	await close(session);
 	({ session } = await open(f, path, { native: mode !== "native", enabled: mode !== "feature" }));
-	if (mode === "model") await session.setModel(session.modelRuntime.getModel("openai", "gpt-5-mini"));
+	if (mode === "model") await session.setModel(session.modelRuntime.getModel("openai", BACKGROUND_MODEL));
 	const before = requests.length;
 	await session.prompt("Do not lose the archive.");
 	expect(requests.length).toBe(before);

@@ -39,7 +39,7 @@ export async function runReviewSession(
 	const extensionFailures: string[] = [];
 	let actual = config.models[0];
 	try {
-		const selected = await pool.resolveChain(config.models);
+		const selected = await pool.resolveChain(config.models, signal);
 		if (!selected) return { kind: "error", message: msg.spawn.chainExhausted(config.models.map((atom) => msg.spawn.modelUnavailable(atom.model)).join("; ")) };
 		actual = selected;
 		spawned = await pool.spawn({
@@ -51,6 +51,7 @@ export async function runReviewSession(
 			contextFiles: false,
 			persistence: { type: "memory" },
 			isolated: true,
+			claim: () => signal?.throwIfAborted(),
 			onExtensionError: (error) => extensionFailures.push(msg.spawn.extensionFailed(error.event, error.error)),
 		});
 	} catch (error) {

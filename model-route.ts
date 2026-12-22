@@ -121,14 +121,17 @@ function nextWallClock(now: number, zone: string, hour: number, minute: number):
 	return undefined;
 }
 
-export async function candidates(runtime: ModelRuntime, chain: ModelChain): Promise<Candidate[]> {
-	const available = (await runtime.getAvailable()).filter((model) => model.api !== "pi-virtual");
+export async function candidates(runtime: ModelRuntime, chain: ModelChain, signal?: AbortSignal): Promise<(Candidate & { index: number })[]> {
+	const models = await runtime.getAvailable(undefined, { signal });
+	// Pi 取消可用性检查时仍会返回上次的快照。
+	signal?.throwIfAborted();
+	const available = models.filter((model) => model.api !== "pi-virtual");
 	const seen = new Set<string>();
-	return chain.flatMap((atom) => matchModels(available, atom.model).flatMap((model) => {
+	return chain.flatMap((atom, index) => matchModels(available, atom.model).flatMap((model) => {
 		const name = key(model);
 		if (seen.has(name)) return [];
 		seen.add(name);
-		return [{ model, thinking: atom.thinking, ...(atom.tier ? { tier: atom.tier } : {}) }];
+		return [{ index, model, thinking: atom.thinking, ...(atom.tier ? { tier: atom.tier } : {}) }];
 	}));
 }
 
@@ -185,7 +188,7 @@ export async function completeOnChain(
 	context: Context,
 	options: { maxTokens: number; signal: AbortSignal },
 ): Promise<ChainCompletion> {
-	const list = await candidates(runtime, chain);
+	const list = await candidates(runtime, chain, options.signal);
 	const selected = list.find(({ model }) => (cooldowns.get(key(model))?.until ?? 0) <= Date.now());
 	if (!selected) throw exhausted(chain, list, new Map());
 	const thinking = clampThinkingLevel(selected.model, selected.thinking);
@@ -227,7 +230,7 @@ export async function tryOnChain<T>(
 	unfit: (model: Model<Api>) => string | undefined,
 	attempt: (candidate: Candidate) => Promise<T>,
 ): Promise<{ value: T; model: string }> {
-	const list = await candidates(runtime, chain);
+	const list = await candidates(runtime, chain, signal);
 	const reasons = chain.flatMap((atom) => matchModels(list.map((entry) => entry.model), atom.model).length ? [] : [msg.spawn.modelUnavailable(atom.model)]);
 	for (const candidate of list) {
 		signal.throwIfAborted();
@@ -283,8 +286,8 @@ export async function createModelRoute(
 		task.failure = reason;
 		if (!cool || !coolDown(model, reason, ladder).transient) state.permanentFailure = true;
 	};
-	const choose = async (restart: boolean) => {
-		const list = await candidates(runtime, chain);
+	const choose = async (restart: boolean, signal?: AbortSignal) => {
+		const list = await candidates(runtime, chain, signal);
 		state.candidates = list;
 		const attempted = attemptedOf(task);
 		const failure = task.phase === "idle" ? undefined : task.failure;
@@ -307,7 +310,8 @@ export async function createModelRoute(
 				if (task.phase === "pending") task = { ...task, phase: "running" };
 				return { model: state.current.model, thinkingLevel: state.current.thinking };
 			}
-			return choose(request.reason === "direct" ? task.phase === "idle" : request.reason === "retry" || task.phase === "pending");
+			const restart = request.reason === "direct" ? task.phase === "idle" : request.reason === "retry" || task.phase === "pending";
+			return choose(restart, request.signal);
 		},
 	});
 	const model = runtime.getModel(provider, id);

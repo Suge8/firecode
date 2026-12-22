@@ -221,7 +221,9 @@ export class WorkerView implements Component, Focusable {
 		this.input.focused = value;
 	}
 
-	invalidate(): void {}
+	invalidate(): void {
+		for (const record of this.records.values()) record.mirror.chat.invalidate();
+	}
 
 	dispose(): void {
 		this.saveDraft();

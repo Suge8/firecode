@@ -27,43 +27,34 @@ type ParseOutcome = Pick<ReviewerResult, "status" | "summary" | "details" | "ret
  * 已恢复的首选仍能兜底。新一场审查没有上一轮，从链首开始。
  */
 export async function runReviewer(options: RunReviewerOptions): Promise<ReviewerResult> {
+	const { pool, signal, lastVoter } = options;
 	const chain = options.config.models;
 	const invalid: string[] = [];
-	const start = Math.max(0, options.lastVoter ? await chainIndex(options.pool, chain, options.lastVoter) : 0);
-	for (let models = [...chain.slice(start), ...chain.slice(0, start)]; ;) {
-		const result = await runReviewSession(options.pool, {
+	const start = lastVoter ? Math.max(0, await pool.chainIndex(chain, lastVoter, signal)) : 0;
+	let models = start ? [...chain.slice(start), ...chain.slice(0, start)] : chain;
+	for (;;) {
+		const result = await runReviewSession(pool, {
 			config: { ...options.config, models },
 			prompt: options.prompt,
 			cwd: options.cwd,
-			signal: options.signal,
+			signal,
 		});
 		if (result.kind !== "output") {
 			const failure = processFailure(result);
 			return { index: options.index, ...models[0], ...failure, details: [...invalid, failure.details].filter(Boolean).join("\n") };
 		}
 		const parsed = parseReviewOutput(result.text);
-		const rest = parsed.status === "error" ? await chainAfter(options.pool, models, result.atom.model) : [];
-		if (rest.length === 0) {
-			const fallback = !(await options.pool.isChainHead(chain, result.atom.model));
-			const details = invalid.length ? [...invalid, msg.reviewer.attempt(result.atom.model, parsed.details)].join("\n") : parsed.details;
-			return { index: options.index, ...result.atom, ...(fallback ? { fallback } : {}), ...parsed, ...(parsed.status === "error" ? { details } : {}) };
+		const checked = parsed.status === "error" ? models : chain;
+		const index = await pool.chainIndex(checked, result.atom.model, signal);
+		if (parsed.status === "error" && index >= 0 && index + 1 < models.length) {
+			invalid.push(msg.reviewer.attempt(result.atom.model, parsed.details));
+			models = models.slice(index + 1);
+			continue;
 		}
-		invalid.push(msg.reviewer.attempt(result.atom.model, parsed.details));
-		models = rest;
+		const original = checked === chain ? index : await pool.chainIndex(chain, result.atom.model, signal);
+		const details = invalid.length ? [...invalid, msg.reviewer.attempt(result.atom.model, parsed.details)].join("\n") : parsed.details;
+		return { index: options.index, ...result.atom, ...(original !== 0 ? { fallback: true } : {}), ...parsed, ...(parsed.status === "error" ? { details } : {}) };
 	}
-}
-
-/** model 所属原子在链里的位置，不在链里为 -1；model 是路由解析出的具体模型，原子可能只写了模型名。 */
-async function chainIndex(pool: InProcessSessionPool, chain: RunReviewerOptions["config"]["models"], model: string) {
-	for (let index = 0; index < chain.length; index += 1)
-		if (await pool.isChainHead(chain.slice(index), model)) return index;
-	return -1;
-}
-
-/** 链里排在 model 所属原子之后的部分。 */
-async function chainAfter(pool: InProcessSessionPool, chain: RunReviewerOptions["config"]["models"], model: string) {
-	const index = await chainIndex(pool, chain, model);
-	return index < 0 ? [] : chain.slice(index + 1);
 }
 
 /**

@@ -116,10 +116,9 @@ interface PoolEnvironment {
 /** 全插件唯一的进程内子会话入口：模型解析、单写者登记与热会话生命周期都在这里。 */
 export class InProcessSessionPool {
 	private readonly held = new Map<string, HeldSession>();
-	/** 已摘出 held、session_shutdown 还在收口的落盘会话：同一路径的 spawn 等它落定（单写者登记此时才放开）。 */
-	private readonly releasing = new Map<string, Promise<void>>();
-	/** 还在建的落盘会话：同一路径的 spawn 等它有了去向（持有、释放或失败）再判单写者。 */
-	private readonly opening = new Map<string, Promise<unknown>>();
+	/** 打开或释放中的会话：同一路径的重开等它，主会话关闭时等全部（含内存审查会话）。 */
+	private readonly pending = new Map<string, Promise<void>>();
+	private readonly lifetime = new AbortController();
 	private runtime?: Promise<ModelRuntime>;
 	private readonly releaseListeners = new Set<(sessionPath: string) => void>();
 	readonly timing: Timing;
@@ -129,14 +128,15 @@ export class InProcessSessionPool {
 	}
 
 	/** 刷新可用模型后解析链首选（会跑供应商鉴权，没有时限，不放在动作的返回路径上）。 */
-	async resolveChain(chain: ModelChain, override?: ThinkingLevelValue): Promise<ModelAtom | undefined> {
-		const first = (await candidates(await this.modelRuntime(), chain))[0];
-		return first && { model: `${first.model.provider}/${first.model.id}`, thinking: clampThinkingLevel(first.model, override ?? first.thinking) };
+	async resolveChain(chain: ModelChain, signal = this.lifetime.signal): Promise<ModelAtom | undefined> {
+		const first = (await candidates(await this.modelRuntime(), chain, signal))[0];
+		return first && { model: `${first.model.provider}/${first.model.id}`, thinking: clampThinkingLevel(first.model, first.thinking) };
 	}
 
-	/** 实际用的物理模型（provider/id）是不是这条链首选原子匹配到的模型；匹配规则与路由选候选同一份。 */
-	async isChainHead(chain: ModelChain, model: string): Promise<boolean> {
-		return (await candidates(await this.modelRuntime(), chain.slice(0, 1))).some((entry) => `${entry.model.provider}/${entry.model.id}` === model);
+	/** 物理模型在配置链中首次匹配的位置。整条链只查一次可用模型，匹配顺序与路由相同。 */
+	async chainIndex(chain: ModelChain, model: string, signal = this.lifetime.signal): Promise<number> {
+		const list = await candidates(await this.modelRuntime(), chain, signal);
+		return list.find((entry) => `${entry.model.provider}/${entry.model.id}` === model)?.index ?? -1;
 	}
 
 	/** 在链上做一次不开会话的单请求（选择、冷却与失败记账同 model-route.ts 的 completeOnChain）。 */
@@ -164,22 +164,29 @@ export class InProcessSessionPool {
 		// 空闲释放收口期间重开同一会话（send、自动续跑）是正当的接续：等那次释放落定（成败都行，登记在 finally 里放开），
 		// 而不是撞上还没放开的单写者登记报“已持有”。落定后的登记检查与占位仍在同一同步段，并发 spawn 照样只放行一个。
 		// 还在建的同一路径同理：建它的一方可能已不要它（所属的指挥官会话关闭后才建好），等它有了去向再判。
-		for (let earlier; sessionPath && (earlier = this.opening.get(sessionPath) ?? this.releasing.get(sessionPath));)
-			await earlier.then(() => undefined, () => undefined);
-		options.claim?.();
-		if (sessionPath && SESSION_WRITERS.has(sessionPath))
-			throw new Error(msg.spawn.held(sessionPath));
-		if (!sessionPath) return this.create(options, undefined);
-		const created = this.create(options, sessionPath);
-		this.opening.set(sessionPath, created);
-		const settled = () => {
-			if (this.opening.get(sessionPath) === created) this.opening.delete(sessionPath);
-		};
-		void created.then(settled, settled);
-		return created;
+		for (let earlier; sessionPath && (earlier = this.pending.get(sessionPath));) await earlier;
+		this.claim(options);
+		if (sessionPath && SESSION_WRITERS.has(sessionPath)) throw new Error(msg.spawn.held(sessionPath));
+		const key = sessionPath ?? `memory:${crypto.randomUUID()}`;
+		return this.track(key, this.create(options, key, sessionPath));
 	}
 
-	private async create(options: SpawnSessionOptions, sessionPath: string | undefined): Promise<SpawnedSession> {
+	private claim(options: SpawnSessionOptions): void {
+		this.lifetime.signal.throwIfAborted();
+		options.claim?.();
+	}
+
+	/** 操作的成败交给发起方。等同一路径的调用者只关心它落定后还有没有人持有。 */
+	private track<T>(key: string, operation: Promise<T>): Promise<T> {
+		const settled = () => {
+			if (this.pending.get(key) === done) this.pending.delete(key);
+		};
+		const done = operation.then(settled, settled);
+		this.pending.set(key, done);
+		return operation;
+	}
+
+	private async create(options: SpawnSessionOptions, key: string, sessionPath: string | undefined): Promise<SpawnedSession> {
 		if (sessionPath) SESSION_WRITERS.add(sessionPath);
 
 		const codemode = options.tools.includes(CODEMODE_TOOL);
@@ -240,7 +247,6 @@ export class InProcessSessionPool {
 			throw error;
 		}
 
-		const key = sessionPath ?? `memory:${crypto.randomUUID()}`;
 		const held: HeldSession = { key, session: created, sessionPath, route };
 		// 建会话即挂上、随会话 dispose 失效，所以每次运行的开始与收尾都看得到（idle 的判据）。
 		created.subscribe((event) => {
@@ -253,7 +259,7 @@ export class InProcessSessionPool {
 		this.held.set(key, held);
 		if (codemode) trackCodemodeSession(key, true);
 		try {
-			options.claim?.();
+			this.claim(options);
 		} catch (error) {
 			await this.release(held);
 			throw error;
@@ -272,9 +278,9 @@ export class InProcessSessionPool {
 	}
 
 	private modelRuntime(): Promise<ModelRuntime> {
-		const agentDir = getAgentDir();
-		this.runtime ??= ModelRuntime.create({ authPath: `${agentDir}/auth.json`, modelsPath: `${agentDir}/models.json` });
-		return this.runtime;
+		const { signal } = this.lifetime;
+		signal.throwIfAborted();
+		return this.runtime ??= ModelRuntime.create({ signal });
 	}
 
 	/**
@@ -329,6 +335,21 @@ export class InProcessSessionPool {
 		await Promise.all([...this.held.values()].filter((held) => held.sessionPath).map((held) => this.release(held)));
 	}
 
+	/** 只在主会话离开时关闭。重载会另建一个池，旧池必须先交还会话文件和模型运行时。 */
+	async close(): Promise<void> {
+		this.lifetime.abort();
+		const pending = [...this.pending.values()];
+		for (const held of this.held.values()) pending.push(this.release(held));
+		const results = await Promise.allSettled(pending);
+		const runtime = await this.runtime;
+		if (runtime) {
+			// Pi 1.11 起可同时停止目录刷新与鉴权。最低支持版本 1.6 只能等已开始的凭据写入。
+			if ("dispose" in runtime && typeof runtime.dispose === "function") await runtime.dispose();
+			else await runtime.settleCredentialWrites();
+		}
+		for (const result of results) if (result.status === "rejected") throw result.reason;
+	}
+
 	/**
 	 * 镜像宿主替换会话的顺序：先中止在跑的回合并等它落定，再 session_shutdown 让扩展收口，最后 dispose 作废上下文。
 	 * session_shutdown 是会话给扩展的最后一个事件：少了第一步，dispose 中止的那一轮会在它之后才发 agent_settled，
@@ -357,15 +378,7 @@ export class InProcessSessionPool {
 				}
 			}
 		})();
-		const { sessionPath, releasing } = held;
-		if (sessionPath) {
-			this.releasing.set(sessionPath, releasing);
-			const settled = () => {
-				if (this.releasing.get(sessionPath) === releasing) this.releasing.delete(sessionPath);
-			};
-			void releasing.then(settled, settled);
-		}
-		return releasing;
+		return this.track(held.key, held.releasing);
 	}
 
 	private clearTimer(held: HeldSession): void {

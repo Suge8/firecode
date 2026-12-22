@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { delimiter, join, sep } from "node:path";
 import { peerDependencies } from "../package.json";
 
-const DEV_PI_VERSION = "v1.10.0";
+const DEV_PI_VERSION = "v1.11.0";
 export const PI_VERSION = process.env.FIRECODE_PI_TARGET === "minimum"
 	? peerDependencies["@earendil-works/pi-coding-agent"].replace(/^>=/u, "v")
 	: DEV_PI_VERSION;
