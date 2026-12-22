@@ -16,7 +16,8 @@ import { registerStats } from "./session/stats.js";
 import { registerStatusBar } from "./statusbar/index.js";
 import { registerToolRendering } from "./tools/index.js";
 import { registerGoal } from "./goal/index.js";
-import { registerReview, type StartReview } from "./review/index.js";
+import { registerCardRenderer } from "./review/card.js";
+import { registerReview } from "./review/index.js";
 import { registerWorkerGuard } from "./master/guard.js";
 import { registerMaster } from "./master/index.js";
 import { InProcessSessionPool, loadingSubsession } from "./spawn.js";
@@ -42,7 +43,7 @@ const MAIN_ONLY = new Set<SimpleFeature>(["header", "tools", "stats", "statusbar
 
 /**
  * subsession：Worker 子会话，由池把主会话这一份注册进去（见 spawn.ts 的 firecode）。
- * pool 是进程里唯一的子会话池：主会话建一个，Master 与审查（含 Worker 会话里的审查）共用它——
+ * pool 是进程里唯一的子会话池：主会话建一个，Master 与审查共用它——
  * 模型运行时只读一次，也只有一处登记谁持有哪个会话文件；子会话注册时由池把自己传回来。
  */
 export function registerFirecode(
@@ -72,25 +73,26 @@ export function registerFirecode(
 		if (config.features[feature] === false || (subsession && MAIN_ONLY.has(feature))) continue;
 		register(pi);
 	}
-	// 注册顺序就是同一事件上各处理器的执行顺序，review 留在最后不动；self_review 到工具被调用时才取它的开审入口。
-	let startReview: StartReview;
-	// 子会话不带 Master 本体（只注册 checkout 守卫）：级联抑制是代码规则，不靠进程环境。
+	// 子会话到此为止：不带 Master 本体（只注册 checkout 守卫）、/goal 与审查。级联抑制是代码规则，不靠进程环境；配置问题由主会话报。
 	if (subsession) {
 		if (config.features.master !== false) registerWorkerGuard(pi);
-	} else {
-		if (config.features.master !== false) registerMaster(pi, pool, (focus, ctx) => startReview(focus, ctx));
+		// 1.20 及以前子代理会话里也跑审查：打开它的全过程视图时，留下的结果卡照旧渲染。
+		registerCardRenderer(pi);
+		return;
 	}
-	// /goal 只属于交互主会话；验收走 review 的同一个开审入口，review 关着时目标由模型自己声明完成。goal 节有问题时不注册（问题已进启动警告）。
-	const goal = !subsession && config.features.goal !== false && config.goal
+	// 注册顺序就是同一事件上各处理器的执行顺序，review 留在最后不动。
+	if (config.features.master !== false) registerMaster(pi, pool);
+	// 验收走 review 的同一个开审入口，review 关着时目标由模型自己声明完成。goal 节有问题时不注册（问题已进启动警告）。
+	const goal = config.features.goal !== false && config.goal
 		? registerGoal(pi, reviewEnabled ? (objective, ctx) => startReview(objective, ctx, true) : undefined)
 		: undefined;
-	// herdr 投影没有开关：herdr 之外自我禁用；与输入框外壳一样只属于交互主会话。
-	if (!subsession) registerHerdrProjection(pi);
+	// herdr 投影没有开关：herdr 之外自我禁用。
+	registerHerdrProjection(pi);
 	// 历史卡渲染与 checkpoint 收口不受 feature 开关控制；开关只控制命令和执行循环。
 	// features 整节类型错误会被安全回退成全关，但那是配置坏而非用户关闭：不封存 checkpoint。
-	startReview = registerReview(pi, pool, { enabled: reviewEnabled, configBroken: featuresBroken, focusNote: goal?.focusNote });
+	const startReview = registerReview(pi, pool, { enabled: reviewEnabled, configBroken: featuresBroken, focusNote: goal?.focusNote });
 	// 宿主按注册顺序等待：后台、指挥官和审查先收口，最后由主会话关闭共享池。
-	if (!subsession) pi.on("session_shutdown", () => pool.close());
+	pi.on("session_shutdown", () => pool.close());
 
 	if (problems.length === 0 && !seeding) return;
 	pi.on("session_start", (_event, ctx) => {

@@ -4,9 +4,9 @@
  * 一份会话分支上有三种记录：
  * - 轮记录：每收口一轮追加一条完整的 ReviewRound（含审查全文），只写一次，写入先于引用它的快照；
  * - checkpoint 快照：append-only，最新一条为准。它不带 history，只带当前相的数据、轮数和末轮的轻量副本
- *   （去掉审查全文与摘要；Master 单凭一条快照就能给出终态判定），所以每条快照体积有界，
+ *   （去掉审查全文与摘要；/goal 单凭一条快照就能读出验收结局），所以每条快照体积有界，
  *   一场审查的累计写入量随轮数线性增长；
- * - 拒绝记录：命令入口拒绝启动的原因（无 UI 的 Worker 里这是唯一出口）。
+ * - 拒绝记录：命令入口拒绝启动的原因（无界面运行时这是唯一出口）。
  * 快照的轮数只计已落盘的轮记录：写入失败后的终态封存只带写成功的那些轮（没落盘的那轮随这场审查一起放弃），
  * 否则轮数与轮记录条数对不上，下次打开会话被判为存档损坏。
  * 校验只守版本与关键字段：数据是本代码写的，字段形状由类型保证，版本门挡住旧档，不做字段级兼容。
@@ -21,15 +21,9 @@ const REFUSAL_TYPE = "firecode-review-refusal";
 
 const VERSION = 9;
 
-/** 命令入口拒绝启动的记录：无 UI 的会话（Worker）里这是拒绝原因唯一的读取通道，id 让读取方区分每一次拒绝。 */
+/** 命令入口拒绝启动的记录：无界面运行时，这是拒绝原因唯一的读取通道。 */
 export function recordRefusal(pi: ExtensionAPI, message: string): void {
-	pi.appendEntry(REFUSAL_TYPE, { id: crypto.randomUUID(), message });
-}
-
-export function refusalOf(entry: unknown): { id: string; message: string } | undefined {
-	if (!isRecord(entry) || entry.type !== "custom" || entry.customType !== REFUSAL_TYPE || !isRecord(entry.data)) return undefined;
-	const { id, message } = entry.data;
-	return typeof id === "string" && typeof message === "string" ? { id, message } : undefined;
+	pi.appendEntry(REFUSAL_TYPE, { message });
 }
 
 type WithoutHistory<S> = S extends unknown ? Omit<S, "history"> : never;

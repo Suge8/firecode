@@ -1,11 +1,11 @@
 /**
- * 回合编排：打开 Worker 会话、跑一个回合、按终态落定（成功/失败/中断/暂停）、审查监视、中断续跑提醒与暂停后的自动续跑。
- * 开一次运行（start、send、review、暂停后的自动续跑）都是同一个形状：调用方在一个同步段里把档案写进 working/reviewing、
- * 挂上回合（Turn）；开会话、等子会话真正空闲、经宿主开回合都在后台（runWorker、startReview），因为这些都会进宿主与扩展的回调
+ * 回合编排：打开 Worker 会话、跑一个回合、按终态落定（成功/失败/中断/暂停）、中断续跑提醒与暂停后的自动续跑。
+ * 开一次运行（start、send、暂停后的自动续跑）都是同一个形状：调用方在一个同步段里把档案写进 working、
+ * 挂上回合（Turn）；开会话、等子会话真正空闲、经宿主开回合都在后台（runWorker），因为这些都会进宿主与扩展的回调
  * （session_start、input、agent_settled、session_shutdown 处理器，供应商鉴权），没有时限。开不成按失败落定，结局经落定事件告知。
  * 所有 await 之后的写回经 runtime.find/commit 重读档案：kill 赢过迟到的异步写回。
  *
- * 暂停：回合或审查因瞬时故障（模型路由判定整条链暂时不可用，见 model-route.ts 的 routePause）收场时不报失败，
+ * 暂停：回合因瞬时故障（模型路由判定整条链暂时不可用，见 model-route.ts 的 routePause）收场时不报失败，
  * 档案记 idle + resume（到时刻与原因），只告知指挥官一次不唤醒，到时在原会话自动续跑；续跑结束才是这次运行唯一的落定事件。
  * 非瞬时失败（鉴权、参数、模型不存在）照常作为失败落定。
  */
@@ -15,14 +15,13 @@ import { type Delivery, wrapEnvelope } from "../deliver.js";
 import { clip, firstSentence, oneLine, textOf, tildeHome } from "../format.js";
 import { routePause, type ChainPause } from "../model-route.js";
 import { delayUntil } from "../timing.js";
-import { CANCEL_REVIEW_COMMAND, outcomeOfEntry, readReviewOutcome, REVIEW_COMMAND, reviewProgressOf, type ReviewOutcome } from "../review/outcome.js";
 import { quietMinutes, workerPhase } from "./phase.js";
 import { MASTER_EVENT_TYPE, masterEvent } from "./event-format.js";
 import { msg } from "./messages.js";
 import { msg as commonMsg } from "../messages.js";
 import { CODEMODE_TOOL } from "../spawn.js";
 import { assembleWorkerPrompt } from "./prompt.js";
-import type { MasterRuntime, Turn, WorkerLive } from "./runtime.js";
+import type { MasterRuntime, Turn } from "./runtime.js";
 import { transition, type WorkerRef } from "./state.js";
 
 /** 指挥官开着 codemode 时 Worker 也开（on/only 读同一份 settings）；同进程共用的名额由池按子会话加开，见 spawn.ts。 */
@@ -39,7 +38,7 @@ interface WorkerTerminal {
 }
 
 /**
- * 新建（start）或恢复（send/review 冷启动）Worker 会话；会话路径是档案身份的唯一事实源。
+ * 新建（start）或恢复（send 冷启动）Worker 会话；会话路径是档案身份的唯一事实源。
  * 恢复时文件不存在只可能是子代理在第一条回复落盘之前就被中断或释放（宿主此前没写文件），没有任何上下文可恢复，
  * 就在同一路径上新开；这也包括文件被人删掉的情形，那时同样没有东西可恢复。
  */
@@ -74,7 +73,7 @@ export async function spawnWorker(active: MasterRuntime, worker: WorkerRef): Pro
 }
 
 /**
- * 在已有会话上开回合前（send、review、自动续跑）：热的经 hold 取消释放计时，冷的重开；再等宿主真正空闲（见池的 idle）。
+ * 在已有会话上开回合前（send、自动续跑）：热的经 hold 取消释放计时，冷的重开；再等宿主真正空闲（见池的 idle）。
  * 释放计时由这次运行落定（runtime.settle）补回。
  */
 export async function reopen(active: MasterRuntime, worker: WorkerRef): Promise<AgentSession> {
@@ -95,7 +94,7 @@ function reportExtensionError(active: MasterRuntime, worker: WorkerRef, error: E
 	active.enqueue(masterEvent.extensionError(worker.name, tildeHome(error.extensionPath), error.event, error.error), worker.name);
 }
 
-/** 投影当前动作、卡住判定与审查进度的唯一订阅。 */
+/** 投影当前动作与卡住判定的唯一订阅。 */
 export function observeWorker(active: MasterRuntime, worker: WorkerRef, session: AgentSession): void {
 	active.observe(worker, session, (live, event) => {
 		if (OUTPUT_EVENTS.has(event.type)) {
@@ -113,8 +112,7 @@ export function observeWorker(active: MasterRuntime, worker: WorkerRef, session:
 		if (event.type === "message_end" && event.message.role === "assistant" && event.message.stopReason === "toolUse")
 			active.progress?.said(worker.name, textOf(event.message.content));
 		if (event.type === "tool_execution_end") live.currentTools.delete(event.toolCallId);
-		if (event.type === "entry_appended") live.reviewProgress = reviewProgressOf(event.entry) ?? live.reviewProgress;
-		if (event.type === "tool_execution_start" || event.type === "tool_execution_end" || event.type === "entry_appended") active.schedulePublish();
+		if (event.type === "tool_execution_start" || event.type === "tool_execution_end") active.schedulePublish();
 	});
 }
 
@@ -212,9 +210,8 @@ export function runWorker(active: MasterRuntime, worker: WorkerRef, open: () => 
 }
 
 /**
- * interrupt 在跑或审查中的票：记下意图就返回，不等回合。宿主 prompt 的前置阶段（input 处理器、鉴权）里会话仍报空闲，
- * 那里的 abort 会被静默丢弃，处理器卡住时也没有时限；所以中止等回合真正在飞再做：working 中止回合，reviewing 先在会话里
- * 取消审查（review/outcome.ts 的 CANCEL_REVIEW_COMMAND，与 esc 同一路径）再中止可能在跑的修复/总结回合。
+ * interrupt 在跑的票：记下意图就返回，不等回合。宿主 prompt 的前置阶段（input 处理器、鉴权）里会话仍报空闲，
+ * 那里的 abort 会被静默丢弃，处理器卡住时也没有时限；所以中止等回合真正在飞再做。
  * 回合没开成就由 runWorker 按意图直接落定为中断、不调模型；结局都经落定事件告知。中止失败时撤回意图，回合按自己的结局落定。
  */
 export function interruptTurn(active: MasterRuntime, worker: WorkerRef): void {
@@ -226,10 +223,7 @@ export function interruptTurn(active: MasterRuntime, worker: WorkerRef): void {
 		const session = await turn.running;
 		if (!session || active.live.get(worker.name) !== live || live.turn !== turn) return;
 		try {
-			if (worker.status === "reviewing") {
-				await session.prompt(CANCEL_REVIEW_COMMAND);
-				if (session.isStreaming) await session.abort();
-			} else await session.abort();
+			await session.abort();
 		} catch (error) {
 			// 中止没成：回合照常跑完，按它自己的结局落定，不误记为中断；失败经 detached 报给用户。
 			turn.interrupted = undefined;
@@ -260,18 +254,15 @@ export function steerTurn(active: MasterRuntime, worker: WorkerRef, prompt: stri
 	});
 }
 
-/** 被中断落定：回合被 interrupt 打断，或审查被 interrupt 取消（review）。两者都回到 idle 并带中断标记，审查义务保留。 */
-function settleInterrupted(active: MasterRuntime, identity: WorkerRef, review = false): void {
+/** 被中断落定：回到 idle 并带中断标记。 */
+function settleInterrupted(active: MasterRuntime, identity: WorkerRef): void {
 	const at = Date.now();
-	active.settle(identity, (current) => {
-		const obligation = current.reviewNeeded === true;
-		return {
-			worker: transition.interrupted(current, at),
-			outcome: { kind: "interrupted" },
-			at,
-			event: review ? masterEvent.reviewInterrupted(identity.name, obligation) : masterEvent.interrupted(identity.name, obligation, current.viewPrompts),
-		};
-	});
+	active.settle(identity, (current) => ({
+		worker: transition.interrupted(current, at),
+		outcome: { kind: "interrupted" },
+		at,
+		event: masterEvent.interrupted(identity.name, current.viewPrompts),
+	}));
 }
 
 /**
@@ -302,10 +293,10 @@ export function armInterruptReminder(active: MasterRuntime, worker: WorkerRef): 
  * “已告知过”只读档案：resume 从第一次暂停起留到这次运行落定（自动续跑不清、reload 不丢，指挥官接手才清），
  * 所以暂停前档案已带 resume 就是同一次运行里的再次暂停。
  */
-function pauseWorker(active: MasterRuntime, identity: WorkerRef, pause: ChainPause, review = false): void {
+function pauseWorker(active: MasterRuntime, identity: WorkerRef, pause: ChainPause): void {
 	const paused = active.settle(identity, (current) => ({
-		worker: transition.paused(current, { at: pause.until, reason: pause.reason, ...(review ? { review: true as const } : {}) }),
-		...(current.resume ? {} : { event: masterEvent.paused(identity.name, pause.until, pause.reason, review), informOnly: true }),
+		worker: transition.paused(current, { at: pause.until, reason: pause.reason }),
+		...(current.resume ? {} : { event: masterEvent.paused(identity.name, pause.until, pause.reason), informOnly: true }),
 	}));
 	if (paused) armResume(active, paused);
 }
@@ -326,141 +317,26 @@ export function armResume(active: MasterRuntime, worker: WorkerRef): void {
 }
 
 /**
- * 到时续跑：档案仍是这次暂停（指挥官没有 send/review/interrupt/ack 接手）才续；与指挥官开运行同一形状，同步段内写档进
- * working/reviewing，开会话在后台。任务在原会话里以续跑提示开回合，审查则重新发起 fire-review。本次运行的起点与来源沿用暂停前的，
+ * 到时续跑：档案仍是这次暂停（指挥官没有 send/interrupt 接手）才续；与指挥官开运行同一形状，同步段内写档进
+ * working，开会话在后台，在原会话里以续跑提示开回合。本次运行的起点与来源沿用暂停前的，
  * 落定事件只有续跑结束的那一条。续跑开不成（会话打不开、角色已删）不是瞬时故障，照常作为失败交给指挥官。
  */
 function resumeWorker(active: MasterRuntime, identity: WorkerRef, resume: NonNullable<WorkerRef["resume"]>): void {
 	const current = active.find(identity);
 	if (current?.status !== "idle" || current.resume?.at !== resume.at) return;
-	if (resume.review) return startReview(active, current, true);
-	const working = active.commit(current, (latest) => transition.continued(latest, "working"));
+	const working = active.commit(current, (latest) => transition.continued(latest));
 	active.continueRun(identity.name);
 	active.progress?.resume(identity.name);
 	const prompt = wrapEnvelope("firecode_master_event", msg.run.resumeAfterPause(clip(oneLine(resume.reason), RESUME_REASON_WIDTH)));
 	runWorker(active, working, () => reopen(active, working), { customType: MASTER_EVENT_TYPE, content: prompt });
 }
 
-/**
- * 在原 Worker 会话里发起 fire-review（review 动作与暂停后的续审共用）：同步段内写档进 reviewing 并挂上回合，开会话与起审在后台，
- * 调用方不等。续审沿用暂停前的运行起点与来源。开不成按审查未完成落定；开好前到达的 interrupt 不起审、直接按审查被中断落定。
- */
-export function startReview(active: MasterRuntime, target: WorkerRef, resumed = false): void {
-	const reviewing = active.commit(target, (latest) => (resumed ? transition.continued(latest, "reviewing") : transition.takeOver(latest, "reviewing")));
-	const live = active.liveOf(target.name);
-	const running = Promise.withResolvers<AgentSession | undefined>();
-	const turn: Turn = { running: running.promise };
-	live.turn = turn;
-	if (resumed) active.continueRun(target.name);
-	else active.beginRun(target.name);
-	const mine = () => !active.closed && active.live.get(target.name) === live && live.turn === turn;
-	active.detached(target.name, async () => {
-		try {
-			const session = await reopen(active, reviewing);
-			if (!mine()) return;
-			if (turn.interrupted) return settleInterrupted(active, target, true);
-			const previousRunId = reviewRunId(readReviewOutcome(target.sessionPath));
-			observeWorker(active, target, session);
-			running.resolve(session);
-			monitorAndSettleReview(active, target, session, previousRunId, turn);
-		} catch (error) {
-			if (!mine()) return;
-			if (turn.interrupted) return settleInterrupted(active, target, true);
-			active.settle(target, (current) => ({
-				worker: transition.landed(current),
-				outcome: { kind: "failed", note: msg.run.reviewIncomplete },
-				event: masterEvent.reviewIncomplete(target.name, error instanceof Error ? error.message : String(error)),
-			}));
-		} finally {
-			running.resolve(undefined);
-		}
-	});
-}
-
 function settleWorker(active: MasterRuntime, identity: WorkerRef, terminal: WorkerTerminal | undefined, error?: unknown): void {
 	const failure = error instanceof Error ? error.message : error === undefined ? terminalFailure(terminal) : String(error);
-	active.settle(identity, (current) => {
-		const obligation = current.reviewNeeded === true;
-		// 活动列表展开行显示结果首句（失败是错误首句），不是千篇一律的“已返回”。
-		return failure
-			? { worker: transition.landed(current), outcome: { kind: "failed", note: firstSentence(failure) }, event: masterEvent.failed(identity.name, failure, obligation, current.viewPrompts) }
-			: { worker: transition.landed(current), outcome: { kind: "done", note: firstSentence(terminal!.text) }, event: masterEvent.returned(identity.name, terminal!.text, obligation, current.viewPrompts) };
-	});
-}
-
-/** 起审：在原 Worker 会话里跑 /fire-review，终态经 review/outcome.ts 读取后落定并投递。 */
-function monitorAndSettleReview(active: MasterRuntime, target: WorkerRef, session: AgentSession, previousRunId: string | undefined, turn: Turn): void {
-	// 只认自己这一次审查：期间被 kill 或换了回合的迟到结果作废。
-	const mine = () => active.live.get(target.name)?.turn === turn;
-	void monitorReview(session, target.sessionPath, previousRunId).then(
-		(outcome) => active.detached(target.name, () => {
-			if (!mine()) return;
-			if (turn.interrupted && outcome.status === "cancelled") return settleInterrupted(active, target, true);
-			if (outcome.status === "failed" && outcome.retry) return pauseWorker(active, target, outcome.retry, true);
-			const fulfilled = outcome.status === "passed" || outcome.status === "stopped";
-			active.settle(target, (current) => ({
-				worker: transition.landed(fulfilled ? transition.fulfilled(current) : current),
-				outcome: reviewOutcomeRow(outcome),
-				event: masterEvent.review(target.name, outcome, textOf(lastAssistant<{ role: string; content?: unknown }>(session.messages)?.content)),
-			}));
-		}),
-		(error) => active.detached(target.name, () => {
-			if (!mine()) return;
-			active.settle(target, (current) => ({
-				worker: transition.landed(current),
-				outcome: { kind: "failed", note: msg.run.reviewIncomplete },
-				event: masterEvent.reviewIncomplete(target.name, String(error)),
-			}));
-		}),
-	);
-}
-
-export function reviewRunId(outcome: ReviewOutcome): string | undefined {
-	return "runId" in outcome ? outcome.runId : undefined;
-}
-
-function monitorReview(session: AgentSession, sessionPath: string, previousRunId: string | undefined): Promise<ReviewOutcome> {
-	return new Promise((resolve, reject) => {
-		let done = false;
-		let unsubscribe = () => {};
-		const fail = (error: unknown) => {
-			if (done) return;
-			done = true;
-			unsubscribe();
-			reject(error);
-		};
-		const finish = (outcome: ReviewOutcome) => {
-			if (done) return;
-			const runId = reviewRunId(outcome);
-			if (outcome.status !== "error"
-				&& (!runId || runId === previousRunId || outcome.status === "in_progress" || outcome.status === "none")) return;
-			done = true;
-			unsubscribe();
-			resolve(outcome);
-		};
-		// 只看刚追加的那条记录，不每条都重读整份 JSONL；回合结束时再读一次文件兜底。
-		unsubscribe = session.subscribe((event) => {
-			const outcome = event.type === "entry_appended" ? outcomeOfEntry(event.entry) : undefined;
-			if (outcome) finish(outcome);
-		});
-		void session.prompt(`/${REVIEW_COMMAND}`).then(
-			() => {
-				const outcome = readReviewOutcome(sessionPath);
-				const runId = reviewRunId(outcome);
-				if (outcome.status === "error") return finish(outcome);
-				if (!runId || runId === previousRunId) return fail(new Error(msg.run.reviewNotStarted));
-				finish(outcome);
-			},
-			fail,
-		);
-	});
-}
-
-/** 审查落定在活动列表上的结局：通过算完成；挑出问题停下是未通过（质量裁决，不是故障）；审查本身没跑完才是失败。 */
-function reviewOutcomeRow(outcome: ReviewOutcome): WorkerLive["outcome"] {
-	if (outcome.status === "passed") return { kind: "done", note: msg.run.reviewPassed };
-	if (outcome.status === "stopped") return { kind: "rejected", note: msg.event.rejectedWhy(outcome.rounds, Boolean(outcome.advisorAdvice)) };
-	return { kind: "failed", note: msg.run.reviewIncomplete };
+	// 活动列表展开行显示结果首句（失败是错误首句），不是千篇一律的“已返回”。
+	active.settle(identity, (current) => (failure
+		? { worker: transition.landed(current), outcome: { kind: "failed", note: firstSentence(failure) }, event: masterEvent.failed(identity.name, failure, current.viewPrompts) }
+		: { worker: transition.landed(current), outcome: { kind: "done", note: firstSentence(terminal!.text) }, event: masterEvent.returned(identity.name, terminal!.text, current.viewPrompts) }));
 }
 
 function captureWorkerTerminal(

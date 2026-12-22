@@ -4,17 +4,16 @@
  * 状态词也只有一张表（messages.ts 的 `phase`）。输入由运行时从档案加运行时事实投影一次给出，落定事实只在运行时，reload 后不展示历史。
  */
 import { clockText } from "../format.js";
-import type { ReviewRoundProgress } from "../review/outcome.js";
 import { toolActionText } from "../tools/actions.js";
 import { msg as toolsMsg } from "../tools/messages.js";
 import { msg } from "./messages.js";
 import type { WorkerRef } from "./state.js";
 
-/** 本次运行的落定事实：落定时刻、结局与行上的说明。失败、未通过与被中断留到 ack 或 kill，完成留到 kill。 */
+/** 本次运行的落定事实：落定时刻、结局与行上的说明。留到下一次运行或 kill。 */
 export interface SettledFact {
 	at: number;
-	/** 未通过（审查挑出问题后停下）与被中断都不是失败：东西没坏，等指挥官续派或收口。 */
-	kind: "done" | "failed" | "rejected" | "interrupted";
+	/** 被中断不是失败：东西没坏，等指挥官续派或收口。 */
+	kind: "done" | "failed" | "interrupted";
 	note?: string;
 }
 
@@ -23,8 +22,7 @@ export interface WorkerFacts {
 	worker: WorkerRef;
 	/** 最近开始、还没结束的工具调用。 */
 	tool?: { tool: string; args: unknown };
-	review?: ReviewRoundProgress;
-	/** 本次运行（start/send/review，含自动续跑）的起点。 */
+	/** 本次运行（start/send，含自动续跑）的起点。 */
 	startedAt?: number;
 	/** 无输出计时的起点（本回合开始或最近一次输出）；卡住按它与本次运行起点中较晚者计算。 */
 	quietSince?: number;
@@ -39,14 +37,14 @@ export interface ActivityFacts {
 	stallMs: number;
 }
 
-/** 一个子代理的分组（活动列表里审查与暂停都与在跑同组展示）。 */
-export type PhaseKind = "failed" | "rejected" | "interrupted" | "stuck" | "running" | "review" | "paused" | "done" | "idle";
+/** 一个子代理的分组（活动列表里暂停与在跑同组展示）。 */
+export type PhaseKind = "failed" | "interrupted" | "stuck" | "running" | "paused" | "done" | "idle";
 
 export interface WorkerPhase {
 	kind: PhaseKind;
 	action: string;
 	startedAt?: number;
-	/** 落定时刻：只有 done、failed、rejected、interrupted 有。 */
+	/** 落定时刻：只有 done、failed、interrupted 有。 */
 	settledAt?: number;
 	/** working 时这段无输出已持续多久。 */
 	quietMs?: number;
@@ -59,7 +57,7 @@ const MINUTE_MS = 60_000;
 /** 卡住提醒里的整分钟数。 */
 export const quietMinutes = (quietMs: number) => Math.floor(quietMs / MINUTE_MS);
 
-export function workerPhase({ worker, tool, review, startedAt, quietSince, progress, settled }: WorkerFacts, stallMs: number, now: number): WorkerPhase {
+export function workerPhase({ worker, tool, startedAt, quietSince, progress, settled }: WorkerFacts, stallMs: number, now: number): WorkerPhase {
 	if (worker.status === "working") {
 		const quietMs = now - Math.max(startedAt ?? now, quietSince ?? 0);
 		const action = tool ? toolActionText(tool.tool, tool.args, worker.cwd) : toolsMsg.activity.thinking;
@@ -69,14 +67,11 @@ export function workerPhase({ worker, tool, review, startedAt, quietSince, progr
 		const summary = stuck ? undefined : progress;
 		return { kind: stuck ? "stuck" : "running", action: summary ?? action, startedAt, quietMs, ...(summary === undefined ? {} : { summary }) };
 	}
-	if (worker.status === "reviewing")
-		return { kind: "review", startedAt, action: review ? msg.activity.reviewRound(review.round, review.settled, review.total) : msg.activity.reviewing };
 	// 暂停读档案而不读运行时：reload 后照样显示，到时自动续跑，不需要指挥官处理。
 	if (worker.resume) return { kind: "paused", startedAt, action: msg.activity.paused(clockText(worker.resume.at, now)) };
 	if (!settled) return { kind: "idle", action: "" };
 	const times = { startedAt, settledAt: settled.at };
 	if (settled.kind === "done") return { kind: "done", action: settled.note ?? msg.activity.returned, ...times };
 	if (settled.kind === "interrupted") return { kind: "interrupted", action: msg.activity.interrupted, ...times };
-	if (settled.kind === "rejected") return { kind: "rejected", action: settled.note!, ...times };
 	return { kind: "failed", action: settled.note ?? msg.activity.failed, ...times };
 }

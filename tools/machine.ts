@@ -13,7 +13,7 @@ export interface MachineEntry {
 	preview: string;
 	/** 画失败色：只认生产端声明的事实——Master 事件带“错误：”分节，审查卡的 details.tone 为 warning/error。 */
 	alarm: boolean;
-	/** 画提醒色：Master 事件的首个分节是“结论：”（审查未通过），要指挥官处理但不是失败。 */
+	/** 画提醒色：旧会话里首个分节是“结论：”的 Master 事件（审查未通过），不是失败。 */
 	caution?: boolean;
 	/** Master 事件才有：标题第一个空格前的子代理名。 */
 	worker?: string;

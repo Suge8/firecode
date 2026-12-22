@@ -6,7 +6,7 @@ import { msg } from "./messages.js";
 const STATE_VERSION = 10;
 export const WORKER_NAME = /^[a-z][a-z0-9_-]{0,31}$/u;
 
-export type WorkerStatus = "working" | "idle" | "reviewing";
+export type WorkerStatus = "working" | "idle";
 
 /**
  * 这次运行是谁派的。在飞数的定义是“指挥官在等结果的运行”：用户在全过程视图里直接派的运行指挥官并不在等，
@@ -26,7 +26,7 @@ interface WorkerFields {
 	role: string;
 	/**
 	 * 指挥官在 start/send 指定的思考档（覆盖角色链各原子的档）；省略按原子。开会话与重配路由都只从这里取，热会话与冷启动（含暂停后的
-	 * 自动续跑、续审）一致；send 每次按自己的 thinking 改写，不带就清掉。thinking 是路由按它选出的实际档，两者不是同一件事。
+	 * 自动续跑）一致；send 每次按自己的 thinking 改写，不带就清掉。thinking 是路由按它选出的实际档，两者不是同一件事。
 	 */
 	thinkingOverride?: ThinkingLevelValue;
 	status: WorkerStatus;
@@ -39,21 +39,20 @@ interface WorkerFields {
 	 * await 后落盘的先后（以及任何落盘时刻）与到达先后不一致，恢复后若靠别的字段排会换序。
 	 */
 	launch: number;
-	reviewNeeded?: boolean;
 	/**
-	 * 回合被会话重载打断、“待续跑”提醒还没发出：载入时从在飞收敛的票带它，提醒发出或指挥官接手（send/review/ack）时清掉。
+	 * 回合被会话重载打断、“待续跑”提醒还没发出：载入时从在飞收敛的票带它，提醒发出或指挥官接手（send）时清掉。
 	 * 必须持久化：只在载入那一刻推断的话，提醒时限内再 reload 一次，这票已是 idle，与指挥官自己 interrupt 的票分不出来，提醒就丢了。
 	 */
 	reloadInterrupted?: true;
 	/**
-	 * 瞬时失败后的自动续跑：idle 且带它就是“暂停到 at，到时自动续跑”（review 为真时续的是审查）。持久化，reload 后按 at 重挂。
+	 * 瞬时失败后的自动续跑：idle 且带它就是“暂停到 at，到时自动续跑”。持久化，reload 后按 at 重挂。
 	 * 自动续跑开始后保留到这次运行落定才清：续跑中被 reload 打断时载入收敛回暂停、立即再续，而不是变成等指挥官的中断。
-	 * 指挥官 send/review/interrupt/ack 会清掉它（工作归指挥官接手），所以同一次暂停只续跑一次；暂停时它已在就说明这次运行告知过“已暂停”。
+	 * 指挥官 send/interrupt 会清掉它（工作归指挥官接手），所以同一次暂停只续跑一次；暂停时它已在就说明这次运行告知过“已暂停”。
 	 */
 	resume?: WorkerResume;
 	/**
 	 * 这次运行的来源（省略即指挥官）与用户在全过程视图里对它说过的话（落定事件据此注明来源、带上原话）。随运行持久化：
-	 * 暂停后的自动续跑可能跨 reload，续跑落定仍要按视图来源只告知、带原话。运行落定、被中断、ack 或指挥官接手时清掉。
+	 * 暂停后的自动续跑可能跨 reload，续跑落定仍要按视图来源只告知、带原话。运行落定、被中断或指挥官接手时清掉。
 	 */
 	origin?: "view";
 	viewPrompts?: string[];
@@ -68,7 +67,6 @@ export function compactWorker(worker: WorkerRef) {
 		...(worker.model ? { model: worker.model, thinking: worker.thinking } : {}),
 		session: worker.sessionPath,
 		...(worker.interruptedAt ? { interruptedAt: worker.interruptedAt } : {}),
-		...(worker.reviewNeeded ? { reviewNeeded: true } : {}),
 		...(worker.resume ? { resume: worker.resume } : {}),
 	};
 }
@@ -77,7 +75,6 @@ export type CompactWorker = ReturnType<typeof compactWorker>;
 export interface WorkerResume {
 	at: number;
 	reason: string;
-	review?: true;
 }
 
 /**
@@ -86,11 +83,11 @@ export interface WorkerResume {
  */
 export const transition = {
 	/**
-	 * 开新运行（send、review）：工作归派它的一方接手，中断、待提醒与续跑意图一并作废，上次运行的来源与原话不带过来。
+	 * 开新运行（send）：工作归派它的一方接手，中断、待提醒与续跑意图一并作废，上次运行的来源与原话不带过来。
 	 * 全过程视图派的带上来源与这句原话。
 	 */
-	takeOver({ interruptedAt: _interrupted, reloadInterrupted: _reload, resume: _resume, ...worker }: WorkerRef, status: "working" | "reviewing", viewPrompt?: string): WorkerRef {
-		return { ...endRun(worker), status, ...(viewPrompt === undefined ? {} : { origin: "view" as const, viewPrompts: [viewPrompt] }) };
+	takeOver({ interruptedAt: _interrupted, reloadInterrupted: _reload, resume: _resume, ...worker }: WorkerRef, viewPrompt?: string): WorkerRef {
+		return { ...endRun(worker), status: "working", ...(viewPrompt === undefined ? {} : { origin: "view" as const, viewPrompts: [viewPrompt] }) };
 	},
 	/**
 	 * send 定下这次运行的角色与思考档覆盖。实际原子由二者经路由选出：任何一个变了，旧原子就不再属于这张票，同一处清掉，
@@ -110,14 +107,14 @@ export const transition = {
 		return worker;
 	},
 	/** 暂停后到时自动续跑：resume 留到落定，续跑中被 reload 打断时载入收敛回暂停、立即再续。 */
-	continued(worker: WorkerRef, status: "working" | "reviewing"): WorkerRef {
-		return { ...worker, status };
+	continued(worker: WorkerRef): WorkerRef {
+		return { ...worker, status: "working" };
 	},
 	/** 运行落定回到 idle：这次运行（含自动续跑）到此结束，续跑意图、来源与原话随之清掉。 */
 	landed({ resume: _resume, ...worker }: WorkerRef): WorkerRef {
 		return { ...endRun(worker), status: "idle" };
 	},
-	/** 被中断落定（回合、审查或暂停中被 interrupt）：会话与审查义务保留，等指挥官续派或收口。 */
+	/** 被中断落定（回合或暂停中被 interrupt）：会话保留，等指挥官续派或收口。 */
 	interrupted(worker: WorkerRef, at: number): WorkerRef {
 		return { ...transition.landed(worker), interruptedAt: at };
 	},
@@ -125,21 +122,13 @@ export const transition = {
 	paused(worker: WorkerRef, resume: WorkerResume): WorkerRef {
 		return { ...worker, status: "idle", resume };
 	},
-	/** 审查通过或被停止：义务履行完毕。 */
-	fulfilled({ reviewNeeded: _needed, ...worker }: WorkerRef): WorkerRef {
-		return worker;
-	},
-	/** ack：取消还没发出的续跑提醒与暂停后的自动续跑；暂停中的运行就此结束。 */
-	acked({ resume: _resume, reloadInterrupted: _reload, ...worker }: WorkerRef): WorkerRef {
-		return endRun(worker);
-	},
 	/** 续跑提醒已发出（pending 已落盘）。 */
 	reminded({ reloadInterrupted: _reload, ...worker }: WorkerRef): WorkerRef {
 		return worker;
 	},
 	/**
 	 * 载入收敛：运行时不跨进程存活，在飞的票一律回到 idle。自动续跑中被打断的仍是插件自己的续跑，收敛回暂停（来源与原话随运行保留），
-	 * 激活时按已过的 at 立即再续；其余这次运行到此结束，带 interruptedAt 与 reloadInterrupted（会话与审查义务保留，等指挥官续派）。
+	 * 激活时按已过的 at 立即再续；其余这次运行到此结束，带 interruptedAt 与 reloadInterrupted（会话保留，等指挥官续派）。
 	 */
 	converged(worker: WorkerRef, now: number): WorkerRef {
 		if (worker.status === "idle") return worker;
@@ -257,13 +246,24 @@ function load(path: string): { workers: WorkerRef[]; legacyVersion?: number } {
 		|| new Set(workers.map((worker) => worker.sessionPath)).size !== workers.length)
 		throw new Error(msg.state.invalidShape(path));
 	if (!workers.length) rmSync(path, { force: true });
-	return { workers: workers.sort(byLaunch) };
+	return { workers: workers.map(withoutReview).sort(byLaunch) };
+}
+
+/**
+ * 1.20 及以前指挥官会在子代理会话里跑审查，档案里留下在审（reviewing）、等着续审（resume.review）与审查义务（reviewNeeded）。
+ * 没审完的按在跑时被重载打断处理：回到空闲并提醒指挥官。续审不能当普通续跑：那会让子代理把已交付的活再做一遍。
+ */
+function withoutReview({ reviewNeeded: _needed, ...worker }: WorkerRef & { reviewNeeded?: boolean }): WorkerRef {
+	const { status, resume } = worker as { status: string; resume?: { review?: true } };
+	if (status !== "reviewing" && !resume?.review) return worker;
+	const { resume: _resume, ...rest } = worker;
+	return { ...rest, status: "working" };
 }
 
 function isResume(value: unknown): value is WorkerResume {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-	const { at, reason, review } = value as Record<string, unknown>;
-	return typeof at === "number" && at > 0 && typeof reason === "string" && (review === undefined || review === true);
+	const { at, reason } = value as Record<string, unknown>;
+	return typeof at === "number" && at > 0 && typeof reason === "string";
 }
 
 function isWorker(value: unknown): value is WorkerRef {
@@ -272,6 +272,7 @@ function isWorker(value: unknown): value is WorkerRef {
 	if (
 		typeof record.name !== "string" || !WORKER_NAME.test(record.name) ||
 		typeof record.role !== "string" || !record.role ||
+		// reviewing 只在 1.20 及以前的档案里，见 withoutReview。
 		(record.status !== "working" && record.status !== "idle" && record.status !== "reviewing") ||
 		typeof record.sessionPath !== "string" || !record.sessionPath
 	) return false;
@@ -283,7 +284,6 @@ function isWorker(value: unknown): value is WorkerRef {
 	if (record.interruptedAt !== undefined && (typeof record.interruptedAt !== "number" || record.interruptedAt <= 0))
 		return false;
 	if (record.thinkingOverride !== undefined && !THINKING_LEVELS.includes(record.thinkingOverride as ThinkingLevelValue)) return false;
-	if (record.reviewNeeded !== undefined && typeof record.reviewNeeded !== "boolean") return false;
 	if (record.reloadInterrupted !== undefined && record.reloadInterrupted !== true) return false;
 	if (record.resume !== undefined && !isResume(record.resume)) return false;
 	if (record.origin !== undefined && record.origin !== "view") return false;

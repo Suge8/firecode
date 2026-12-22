@@ -1,5 +1,5 @@
 /**
- * subagents 七个命令动作：每个动作是一个带类型的命令（名字加它真正用到的输入），只经 commands 调用；工具处理表只把参数解析成
+ * subagents 五个命令动作：每个动作是一个带类型的命令（名字加它真正用到的输入），只经 commands 调用；工具处理表只把参数解析成
  * 命令输入再包成工具结果，全过程视图直接调 commands.send 与 commands.interrupt，不经工具参数。
  *
  * 动作不无界阻塞：返回路径上不 await 宿主或扩展的回调（开会话、input/agent_settled/session_shutdown 处理器、供应商鉴权都没有时限）。
@@ -11,12 +11,12 @@ import { dirname, isAbsolute } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { THINKING_LEVELS, type ThinkingLevelValue } from "../config.js";
 import { msg } from "./messages.js";
-import { interruptTurn, reopen, RESUME_CHECK_PROMPT, runWorker, spawnWorker, startReview, steerTurn } from "./run.js";
+import { interruptTurn, reopen, RESUME_CHECK_PROMPT, runWorker, spawnWorker, steerTurn } from "./run.js";
 import type { MasterRuntime } from "./runtime.js";
 import { compactWorker, type RunOrigin, transition, WORKER_NAME, type WorkerRef } from "./state.js";
 import { workerTrace } from "./trace.js";
 
-export const ACTIONS = ["start", "send", "interrupt", "review", "tail", "ack", "kill"] as const;
+export const ACTIONS = ["start", "send", "interrupt", "tail", "kill"] as const;
 export type Action = (typeof ACTIONS)[number];
 type Params = Record<string, unknown>;
 type ToolResult = { content: { type: "text"; text: string }[]; details: unknown };
@@ -28,10 +28,9 @@ export interface ActionInput {
 	role?: string;
 	thinking?: string;
 	cwd?: string;
-	review?: boolean;
 }
 
-/** 同时 working/reviewing 的 Worker 上限；指挥官开新运行（start、对空闲票 send/review）超出直接拒绝，不排队。 */
+/** 同时 working 的 Worker 上限；指挥官开新运行（start、对空闲票 send）超出直接拒绝，不排队。 */
 const MAX_IN_FLIGHT = 15;
 
 /** 工具入口：调用方身份（origin）不是模型能填的参数，工具发起的一律是指挥官。 */
@@ -39,9 +38,7 @@ export const ACTION_HANDLERS: Record<Action, (active: MasterRuntime, params: Par
 	start: async (active, params) => toolResult(await commands.start(active, inputOf(params))),
 	send: async (active, params) => toolResult(await commands.send(active, nameOf(params), inputOf(params), "master")),
 	interrupt: async (active, params) => toolResult(await commands.interrupt(active, nameOf(params))),
-	review: async (active, params) => toolResult(await commands.review(active, nameOf(params))),
 	tail: async (active, params) => ({ content: [{ type: "text", text: await commands.tail(active, nameOf(params)) }], details: undefined }),
-	ack: async (active, params) => toolResult(await commands.ack(active, nameOf(params))),
 	kill: async (active, params) => toolResult(await commands.kill(active, nameOf(params))),
 };
 
@@ -66,35 +63,8 @@ async function tail(active: MasterRuntime, name: string): Promise<string> {
 	return workerTrace(target, active.setup.pool.getSession(target.sessionPath));
 }
 
-/** 动作名按模型先验取：曾叫 hold，被读成“暂停”而假成功。名字治误读，非 idle 报错治假成功。 */
-async function ack(active: MasterRuntime, name: string) {
-	const target = active.store.require(name);
-	if (target.reviewNeeded) throw new Error(msg.action.ackObligation(target.name));
-	if (target.status !== "idle") throw new Error(msg.action.ackStatus(target.name, target.status));
-	// ack 清掉失败与被中断的行，并取消还没发出的续跑提醒与暂停后的自动续跑；完成的留在“✓ 已完成”里直到 kill。
-	// 先落档：写盘失败时报错，运行时事实也不动。
-	if (target.resume || target.reloadInterrupted) active.store.upsert(transition.acked(target));
-	const live = active.live.get(target.name);
-	if (live) {
-		active.cancelTimers(live);
-		if (live.outcome && live.outcome.kind !== "done") live.outcome = undefined;
-	}
-	active.render();
-	return { acked: true };
-}
-
-/** 写档进 reviewing 就返回；开会话与起审在后台，结局经审查落定事件告知。 */
-async function review(active: MasterRuntime, name: string) {
-	if (active.setup.reviewGate) throw new Error(active.setup.reviewGate);
-	const target = active.store.require(name);
-	if (target.status !== "idle") throw new Error(msg.action.reviewBusy(target.name));
-	admit(active);
-	startReview(active, target);
-	return { reviewing: true };
-}
-
 /**
- * 暂停中的票当场按被中断落定（{ interrupted: true }）；在跑与审查中的票只记下意图就返回
+ * 暂停中的票当场按被中断落定（{ interrupted: true }）；在跑的票只记下意图就返回
  * （{ interrupting: true }），中止由 run.ts 的 interruptTurn 在回合真正在飞后做，结局经落定事件告知。
  */
 async function interrupt(active: MasterRuntime, name: string) {
@@ -105,7 +75,7 @@ async function interrupt(active: MasterRuntime, name: string) {
 	return { interrupting: true };
 }
 
-/** 暂停中的子代理：取消自动续跑，按被中断落定（会话与审查义务保留，等指挥官续派或收口）。 */
+/** 暂停中的子代理：取消自动续跑，按被中断落定（会话保留，等指挥官续派或收口）。 */
 async function interruptPause(active: MasterRuntime, target: WorkerRef) {
 	active.cancelTimers(active.liveOf(target.name));
 	const at = Date.now();
@@ -118,9 +88,8 @@ async function interruptPause(active: MasterRuntime, target: WorkerRef) {
  * 等子会话真正空闲、重配路由与开回合都在后台。origin 是调用方（指挥官的工具 / 全过程视图）的身份，不是模型能填的参数。
  */
 async function send(active: MasterRuntime, name: string, input: ActionInput, origin: RunOrigin) {
-	const { reviewGate, pool } = active.setup;
+	const { pool } = active.setup;
 	const { roles } = active;
-	if (input.review && reviewGate) throw new Error(reviewGate);
 	const target = active.store.require(name);
 	const live = active.liveOf(target.name);
 	const { role: requestedRole, thinking: requestedThinking, cwd: requestedCwd } = input;
@@ -134,16 +103,11 @@ async function send(active: MasterRuntime, name: string, input: ActionInput, ori
 		// 指挥官补进视图起的运行：它从此在等结果（没送达的补话也经事件回报给它）。
 		if (!fromView && target.origin === "view") active.store.upsert(transition.awaitedByMaster(target));
 		steerTurn(active, target, prompt, () => {
-			if (!fromView && !input.review) return;
-			active.commit(target, (latest) => {
-				const said = fromView ? transition.viewSaid(latest, prompt) : latest;
-				return input.review ? { ...said, reviewNeeded: true } : said;
-			});
+			if (fromView) active.commit(target, (latest) => transition.viewSaid(latest, prompt));
 		});
 		return { queued: true };
 	}
 	if (target.status === "working") throw new Error(msg.action.workingSwitch(target.name));
-	if (target.status !== "idle") throw new Error(msg.action.reviewingSend(target.name));
 	const thinkingOverride = validThinking(requestedThinking);
 	admit(active);
 	const cwd = resolveSendCwd(target, requestedCwd);
@@ -151,8 +115,8 @@ async function send(active: MasterRuntime, name: string, input: ActionInput, ori
 	// 被中断或暂停中（回合断在半路）的票，首次续派前置现场核对。
 	const cutOff = target.interruptedAt !== undefined || target.resume !== undefined;
 	// 接手后的档案（角色、目录、思考档）：开会话与路由都从它取。
-	const taken = transition.reassigned(transition.takeOver(target, "working", fromView ? prompt : undefined), selectedRole.role, thinkingOverride);
-	const working: WorkerRef = { ...taken, cwd, ...(input.review ? { reviewNeeded: true } : {}) };
+	const taken = transition.reassigned(transition.takeOver(target, fromView ? prompt : undefined), selectedRole.role, thinkingOverride);
+	const working: WorkerRef = { ...taken, cwd };
 	active.store.upsert(working);
 	active.beginRun(target.name, prompt);
 	runWorker(active, working, async () => {
@@ -169,9 +133,7 @@ async function send(active: MasterRuntime, name: string, input: ActionInput, ori
  * 档案里还没有模型原子：第一次请求路由选定模型后由 onModelChange 写（run.ts）。
  */
 async function start(active: MasterRuntime, input: ActionInput) {
-	const { reviewGate } = active.setup;
 	const { ctx } = active;
-	if (input.review && reviewGate) throw new Error(reviewGate);
 	const name = input.worker;
 	if (!name) throw new Error(msg.action.needWorker);
 	validateWorkerName(name);
@@ -193,7 +155,6 @@ async function start(active: MasterRuntime, input: ActionInput) {
 		cwd,
 		launch: active.nextLaunch(),
 		...(override ? { thinkingOverride: override } : {}),
-		...(input.review ? { reviewNeeded: true } : {}),
 	};
 	active.store.upsert(worker);
 	active.beginRun(name, prompt);
@@ -201,7 +162,7 @@ async function start(active: MasterRuntime, input: ActionInput) {
 	return { started: true, worker: compactWorker(worker) };
 }
 
-/** 在飞上限：数 working/reviewing 的票。暂停后的自动续跑是已放行的那次运行接着跑，不经这里，可能短暂越过上限。 */
+/** 在飞上限：数 working 的票。暂停后的自动续跑是已放行的那次运行接着跑，不经这里，可能短暂越过上限。 */
 function admit(active: MasterRuntime): void {
 	const busy = active.store.workers.flatMap((worker) => (worker.status !== "idle" ? [worker.name] : []));
 	if (busy.length >= MAX_IN_FLIGHT) throw new Error(msg.action.limit(MAX_IN_FLIGHT, busy));
@@ -219,7 +180,6 @@ export function inputOf(params: Params): ActionInput {
 	const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
 	return {
 		worker: text(params.worker), prompt: text(params.prompt), role: text(params.role), thinking: text(params.thinking), cwd: text(params.cwd),
-		review: params.review === true,
 	};
 }
 
@@ -254,10 +214,10 @@ function resolveSendCwd(worker: WorkerRef, requested: string | undefined): strin
 }
 
 /**
- * 七个命令的唯一入口：已关闭的运行时（指挥官已关、会话已替换或 reload）一律拒绝。全过程视图可能在关闭后还握着旧运行时，
+ * 五个命令的唯一入口：已关闭的运行时（指挥官已关、会话已替换或 reload）一律拒绝。全过程视图可能在关闭后还握着旧运行时，
  * 它的运行时事实已清空，放进去只会撞上半拆的状态。
  */
-export const commands = guarded({ start, send, interrupt, review, tail, ack, kill });
+export const commands = guarded({ start, send, interrupt, tail, kill });
 
 function guarded<T extends Record<string, (active: MasterRuntime, ...args: never[]) => Promise<unknown>>>(table: T): T {
 	return Object.fromEntries(Object.entries(table).map(([name, run]) => [name, async (active: MasterRuntime, ...args: never[]) => {

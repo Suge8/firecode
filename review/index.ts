@@ -2,8 +2,8 @@
  * /fire-review：对抗性审查插件的入口。
  *
  * 职责分界：领域状态只活在纯 reducer（state.ts）里，一场审查的副作用由 run.ts 的 Run 执行；
- * 本文件只做注册与会话级事件分发。运行时状态按会话隔离：pi 在同一进程内对同一 cwd 复用扩展模块实例，
- * 主会话与每个 Worker 子会话共用本文件，registerReview 各自持有一份当前 Run，模块级不留任何会话状态。
+ * 本文件只做注册与会话级事件分发，只在主会话注册。运行时状态按会话隔离：pi 在同一进程内对同一 cwd 复用扩展模块实例，
+ * registerReview 各自持有一份当前 Run，模块级不留任何会话状态。
  * 渲染器在此无条件注册，live 与 reload 外观一致。
  */
 import { randomUUID } from "node:crypto";
@@ -15,8 +15,10 @@ import { CheckpointWriter, readCheckpoint, recordRefusal, sealCheckpoint } from 
 import { msg } from "./messages.js";
 import { sessionLabel } from "./ui.js";
 import { errorText, Run, type RunHost } from "./run.js";
-import { CANCEL_REVIEW_ARG, REVIEW_COMMAND } from "./outcome.js";
 import { initialState, isActive } from "./state.js";
+
+const REVIEW_COMMAND = "fire-review";
+const CANCEL_REVIEW_ARG = "--cancel";
 
 export interface ReviewOptions {
 	/** 用户关闭 review 功能：只封存遗留的活动 checkpoint。 */
@@ -35,7 +37,7 @@ export type StartReview = (focus: string, ctx: ExtensionContext, acceptance?: bo
 
 /**
  * pool：审查/顾问会话开在这个池里，进程里唯一的子会话池，由入口传入，本模块不自建。
- * 返回值是命令之外唯一的开审入口，与命令同一条路；Master 的 self_review 工具用它。
+ * 返回值是命令之外唯一的开审入口，与命令同一条路；/goal 的验收用它。
  */
 export function registerReview(pi: ExtensionAPI, pool: InProcessSessionPool, { enabled = true, configBroken = false, focusNote }: ReviewOptions = {}): StartReview {
 	// 渲染器与开关解耦：关闭 review 后历史卡 reload 仍使用原生结果卡样式。
@@ -87,7 +89,7 @@ export function registerReview(pi: ExtensionAPI, pool: InProcessSessionPool, { e
 		else if (ctx.hasUI) ctx.ui.notify(msg.command.nothingToCancel, "info");
 	}
 
-	/** 拒绝启动：有 UI 时通知，无论有无 UI 都记录——Worker 里没有 UI，Master 靠这条记录读到原因。 */
+	/** 拒绝启动：有 UI 时通知，无论有无 UI 都记录：无界面运行时只有这条记录说得出原因。 */
 	function refuse(ctx: ExtensionContext, message: string, level: "info" | "error"): string {
 		recordRefusal(pi, message);
 		if (ctx.hasUI) ctx.ui.notify(message, level);

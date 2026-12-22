@@ -10,7 +10,6 @@ import { OCCUPANCY_CHANNEL, type ReviewProgress, type ReviewStage } from "../bus
 import { type ModelChain, type ReviewConfig } from "../config.js";
 import { deliver, wrapEnvelope } from "../deliver.js";
 import { readPrompt } from "../i18n.js";
-import { routePause } from "../model-route.js";
 import { runAdvisor } from "./advisor.js";
 import { buildCard, CARD_TYPE } from "./card.js";
 import type { CheckpointWriter } from "./checkpoint.js";
@@ -225,8 +224,7 @@ export class Run {
 			const assistant = ctx.sessionManager.getBranch().findLast((entry) => entry.type === "message" && entry.message.role === "assistant");
 			if (event.aborted || !isRepairTurn(state)) this.dispatch({ type: "TURN_ENDED", aborted: event.aborted });
 			else if (assistant?.type === "message" && assistant.message.role === "assistant" && assistant.message.stopReason === "error")
-				// 执行模型链暂时整条不可用（瞬时故障）时带上恢复时刻：Master 到时续审，而不是报审查未完成。
-				this.dispatch({ type: "INFRASTRUCTURE_ERROR", details: assistant.message.errorMessage || msg.outcome.error, retry: routePause(ctx.model) });
+				this.dispatch({ type: "INFRASTRUCTURE_ERROR", details: assistant.message.errorMessage || msg.outcome.error });
 			else this.dispatch({ type: "TURN_ENDED", aborted: false });
 		}
 		this.advance(ctx);
@@ -254,7 +252,7 @@ export class Run {
 		}
 	}
 
-	/** 对外中止整场审查（CANCEL_REVIEW_COMMAND）：与 esc 取消同一事件，但顾问阶段也整场取消，不只是跳过咨询。 */
+	/** `/fire-review --cancel` 中止整场审查：与 esc 取消同一事件，但顾问阶段也整场取消，不只是跳过咨询。 */
 	cancel(): void {
 		this.dispatch({ type: "CANCEL", reason: "user" });
 	}

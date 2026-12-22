@@ -21,7 +21,7 @@
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
 </p>
 
-<p align="center"><img alt="说个任务：子代理并行干活，各自送审，没过的打回重修，指挥官汇总终审后才交到你手里" src="https://raw.githubusercontent.com/Suge8/firecode/main/design/promo/flow.zh.gif" width="480"></p>
+<p align="center"><img alt="说个任务：子代理并行干活，合并前换人来审，没过的打回给原作者修，指挥官终审后才交到你手里" src="https://raw.githubusercontent.com/Suge8/firecode/main/design/promo/flow.zh.gif" width="480"></p>
 
 ## 为什么用 FireCode
 
@@ -33,7 +33,9 @@
 
 ## 全自动审查交付
 
-改完执行 `/fire-review` 发起对抗审查。高风险改动（持久化、并发、迁移、鉴权）指挥官会自己送审，不用你发起。你配置的最多五个模型一起挑问题，并给每个问题的发生频率和影响打分：值得修的打回修复，其余列给你看，修完再审。审查通过、顾问模型在反复失败后叫停、或轮数用完时结束。
+高风险改动（持久化、并发、迁移、鉴权）合并前，指挥官会派一个没参与实现的子代理来审。它要用会失败的测试证明每个问题，写代码的一方修完，再由它检查新增的改动。
+
+想自己发起审查时，执行 `/fire-review`。你配置的最多五个模型一起挑问题，并给每个问题的发生频率和影响打分：值得修的打回修复，其余列给你看，修完再审。审查通过、顾问模型在反复失败后叫停、或轮数用完时结束。
 
 <p align="center"><img alt="第 1 轮没过，代理修复后第 2 轮通过" src="https://raw.githubusercontent.com/Suge8/firecode/main/design/promo/review-loop.zh.gif" width="760"></p>
 
@@ -65,12 +67,12 @@
 
 | | 子代理工具数 | 字符数 |
 | --- | --- | --- |
-| **FireCode** | 2 | **1,715** |
+| **FireCode** | 2 | **1,577** |
 | pi-subagents（0.77.0） | 2–3 | 1,561–4,918 |
 | omp（18.10.1） | 2 | 3,369 |
 | Codex CLI（0.162.1） | 5–6 | 5,045–9,641 |
 
-<sub>发给模型的工具定义（名称、说明和参数）字符数，默认设置。FireCode 于 2026-10-31 实测，其余于 2026-10-12 实测。</sub>
+<sub>发给模型的工具定义（名称、说明和参数）字符数，默认设置。FireCode 于 2026-12-22 实测，其余于 2026-10-12 实测。</sub>
 
 ## 还有这些
 

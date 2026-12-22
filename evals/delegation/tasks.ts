@@ -8,7 +8,7 @@ export interface Task {
 	kind: string;
 	prompt: string;
 	fixture: FixtureKind;
-	ideal?: { mode: Mode; roles?: string[]; review?: boolean };
+	ideal?: { mode: Mode; roles?: string[] };
 	timeoutSec?: number;
 	/** 隐藏验收：accept.ts 里的用例集名。 */
 	accept?: string;

@@ -6,7 +6,6 @@
 import { getAgentDir, type AgentSession, type AgentSessionEvent, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ModelChain } from "../config.js";
 import { HEAT_COLORS, paint } from "../flame.js";
-import type { ReviewRoundProgress } from "../review/outcome.js";
 import { roundFromEntry } from "../round.js";
 import { stillRunning, withElapsed, type MasterEvent } from "./event-format.js";
 import { msg } from "./messages.js";
@@ -36,8 +35,6 @@ export interface MasterSetup {
 	/** 在跑子代理进展行的模型链（配置 background.lineModel）；false 不生成。 */
 	progress: ModelChain | false;
 	exclusions: string[];
-	/** fire-review 不可用的原因；可用时为 undefined。 */
-	reviewGate?: string;
 	/** 在飞子代理数与待补唤醒的唯一发布口（跨会话保持上次发布值以便配对）。 */
 	publishWorkers(inFlight: number, resuming: boolean): void;
 	/** 子代理名册的唯一发布口（内容没变不发）。 */
@@ -54,24 +51,24 @@ interface CurrentTool {
 }
 
 /**
- * 一个回合或一次审查：从开会话、宿主前置阶段到落定。档案进入 working/reviewing 的同一同步段挂上，落定回调只认自己这一个。
+ * 一个回合：从开会话、宿主前置阶段到落定。档案进入 working 的同一同步段挂上，落定回调只认自己这一个。
  * 宿主 prompt 的前置阶段（input 处理器、鉴权）里会话仍报空闲，落在那里的 abort 会被静默丢弃；所以碰会话的中止与补话（run.ts 的
  * interruptTurn、steerTurn）在后台先等 running，动作本身不等：回合在飞时给出它的会话，没开成（开会话失败、准备期间被 kill、输入被处理器吃掉）给 undefined，此后也不会在飞。
  */
 export interface Turn {
 	readonly running: Promise<AgentSession | undefined>;
-	/** interrupt 记下的意图：回合落定时按中断处理；审查以取消收场时按中断落定（义务保留），而不是审查失败。 */
+	/** interrupt 记下的意图：回合落定时按中断处理。 */
 	interrupted?: true;
 }
 
 /** 一个 Worker 名下的全部运行时事实；kill 时整条删除。 */
 export interface WorkerLive {
-	/** 最近一个回合或审查；working/reviewing 时就是在跑的那一个。还没跑过时是一个从未在飞的回合。 */
+	/** 最近一个回合；working 时就是在跑的那一个。还没跑过时是一个从未在飞的回合。 */
 	turn: Turn;
 	interruptTimer?: NodeJS.Timeout;
 	/** 暂停后的自动续跑计时（档案里的 resume.at）：run.ts 的 armResume。 */
 	resumeTimer?: NodeJS.Timeout;
-	/** 本次运行（start/send/review 投递）的起点：活动列表的实时耗时，以及从子代理会话里挑出属于这次运行的轮记录。 */
+	/** 本次运行（start/send 投递）的起点：活动列表的实时耗时，以及从子代理会话里挑出属于这次运行的轮记录。 */
 	runStartedAt?: number;
 	/** 无输出计时的起点：本回合开始（runWorker）或其后最近一次输出（模型 token 或工具事件），活动列表据此判卡住。 */
 	quietSince?: number;
@@ -82,10 +79,9 @@ export interface WorkerLive {
 	currentTools: Map<string, CurrentTool>;
 	/** 已告知指挥官的子代理扩展错误（扩展 + 事件 + 原文）：同一处错误只报一次。 */
 	reportedErrors: Set<string>;
-	reviewProgress?: ReviewRoundProgress;
 	/** 最近一次落定的时刻：池起释放计时、列表“落定 X 前”与活动列表冻结耗时共用这一份。 */
 	idleAt?: number;
-	/** 活动列表上的落定结局；ack 清掉失败与被中断，完成留到 kill。 */
+	/** 活动列表上的落定结局。 */
 	outcome?: Omit<SettledFact, "at">;
 	observed?: { session: AgentSession; sessionPath: string; unsubscribe: () => void };
 }
@@ -162,7 +158,7 @@ export class MasterRuntime {
 	}
 
 	/**
-	 * 在飞数与名册的唯一发布点：状态、当前动作、审查进度、落定时刻或待发事件变化后调用，同一同步段合并成一次发布。
+	 * 在飞数与名册的唯一发布点：状态、当前动作、落定时刻或待发事件变化后调用，同一同步段合并成一次发布。
 	 * 落定先改档案、随后才入队事件，合并避免中间闪出一次在飞归零；两个发布口各自丢弃没变的内容。
 	 */
 	schedulePublish(): void {
@@ -205,7 +201,7 @@ export class MasterRuntime {
 	}
 
 	/**
-	 * 没有调用方可抛的续延（回合与审查落定、计时器、换模型回调）的唯一执行口：失败（如档案写盘失败）报给用户，
+	 * 没有调用方可抛的续延（回合落定、计时器、换模型回调）的唯一执行口：失败（如档案写盘失败）报给用户，
 	 * 不成为无人处理的拒绝。档案没写成就保持写前的样子，reload 时照常收敛。
 	 */
 	detached(name: string, task: () => void | Promise<void>): void {
@@ -261,7 +257,6 @@ export class MasterRuntime {
 		live.stallTimer = undefined;
 		live.stallReported = undefined;
 		live.currentTools.clear();
-		live.reviewProgress = undefined;
 		this.progress?.stop(worker.name);
 		this.setup.pool.markIdle(worker.sessionPath);
 		this.schedulePublish();
@@ -277,7 +272,7 @@ export class MasterRuntime {
 		return this.outbox.enqueue(this.withElapsed(produced, worker), worker, informOnly);
 	}
 
-	/** 指挥官在等的运行：working/reviewing，以及暂停中到点自动续跑的（结果一定会来）；视图起的运行它不在等。 */
+	/** 指挥官在等的运行：working，以及暂停中到点自动续跑的（结果一定会来）；视图起的运行它不在等。 */
 	private running(): string[] {
 		return this.store.workers.filter((worker) => (worker.status !== "idle" || worker.resume) && worker.origin !== "view").map((worker) => worker.name);
 	}
@@ -288,9 +283,9 @@ export class MasterRuntime {
 	}
 
 	/**
-	 * 本次运行耗时 = 这次运行（start/send/review 起点之后）在子代理会话里写下的轮记录之和：模型切换或审查里的
-	 * 修复回合各自成段，合起来才是这次运行。子代理排除了 FireCode（没有轮记录器）或 reload 后起点丢失时省略。
-	 * 读得到：宿主在 prompt 结束前发 agent_settled，审查则先写终态 checkpoint 再释放占用，记录都早于这里的读取。
+	 * 本次运行耗时 = 这次运行（start/send 起点之后）在子代理会话里写下的轮记录之和：模型切换前后各自成段，
+	 * 合起来才是这次运行。子代理排除了 FireCode（没有轮记录器）或 reload 后起点丢失时省略。
+	 * 读得到：宿主在 prompt 结束前发 agent_settled，记录早于这里的读取。
 	 */
 	private withElapsed(produced: MasterEvent, worker?: string): string {
 		const live = worker === undefined ? undefined : this.live.get(worker);
@@ -307,7 +302,7 @@ export class MasterRuntime {
 		});
 	}
 
-	/** 开始一次运行（start/send/review）：起点归这一次（来源与视图原话在档案里，见 transition.takeOver），旧的中断提醒与暂停续跑作废；给了工作说明就为它起进展行。 */
+	/** 开始一次运行（start/send）：起点归这一次（来源与视图原话在档案里，见 transition.takeOver），旧的中断提醒与暂停续跑作废；给了工作说明就为它起进展行。 */
 	beginRun(name: string, prompt?: string): void {
 		const live = this.liveOf(name);
 		this.cancelTimers(live);
@@ -360,7 +355,7 @@ export class MasterRuntime {
 		this.ctx.ui.setStatus(STATUS_KEYS.master, undefined);
 	}
 
-	/** 指挥官接手（起新运行、ack、interrupt 暂停中的票）时作废还没触发的续跑提醒与自动续跑。 */
+	/** 指挥官接手（起新运行、interrupt 暂停中的票）时作废还没触发的续跑提醒与自动续跑。 */
 	cancelTimers(live: WorkerLive): void {
 		clearTimeout(live.interruptTimer);
 		clearTimeout(live.resumeTimer);
@@ -385,7 +380,6 @@ export class MasterRuntime {
 		return {
 			worker,
 			...(tool ? { tool: { tool: tool.tool, args: tool.args } } : {}),
-			...(live?.reviewProgress ? { review: live.reviewProgress } : {}),
 			...(live?.runStartedAt === undefined ? {} : { startedAt: live.runStartedAt }),
 			...(live?.quietSince === undefined ? {} : { quietSince: live.quietSince }),
 			...(progress ? { progress } : {}),

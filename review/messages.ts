@@ -103,7 +103,7 @@ export const msg = defineMessages({
 			alreadyRunning: "已有审查在进行中。",
 			nothingToCancel: "没有进行中的审查。",
 			off: "fire-review 已关闭（features.review）。",
-			scope: "当前会话当前任务的交付质量。首条用户消息是原始需求锚点；后续用户消息可能覆盖、缩小或修正，以后者为准。",
+			scope: "当前会话当前任务的交付质量。首条用户消息是原始需求锚点；后续用户消息可能覆盖、缩小或修正，以后者为准。\n改动范围是这次任务的全部改动：当前分支从主干分出来之后的全部提交，加上还没提交的改动，不只是最近一次提交；没有单独分支时，按会话记录里本会话做的提交算。",
 		},
 		notify: {
 			cannotSealOld: (reason: string) => `fire-review 无法收口旧 checkpoint：${reason}`,
@@ -117,8 +117,6 @@ export const msg = defineMessages({
 		},
 		failure: {
 			reviewerSession: (reason: string) => `${zhReviewerBroken}\n\n审查会话异常：${reason}`,
-			cannotReadSession: (reason: string) => `无法读取 session 文件：${reason}`,
-			badJsonLine: (line: number) => `session 第 ${line} 行不是有效 JSON`,
 		},
 		outcome: {
 			error: "审查因故障中止",
@@ -246,7 +244,7 @@ export const msg = defineMessages({
 			alreadyRunning: "A review is already running.",
 			nothingToCancel: "No review is running.",
 			off: "fire-review is turned off (features.review).",
-			scope: "Delivery quality of the current task in this conversation. The first user message is the original-request anchor; later user messages may override, narrow, or correct it.",
+			scope: "Delivery quality of the current task in this conversation. The first user message is the original-request anchor; later user messages may override, narrow, or correct it.\nThe change under review is everything this task changed: every commit since the current branch left the main branch, plus uncommitted changes, not just the latest commit. Without a separate branch, take the commits this session made, as shown in the session record.",
 		},
 		notify: {
 			cannotSealOld: (reason: string) => `fire-review could not seal the old checkpoint: ${reason}`,
@@ -260,8 +258,6 @@ export const msg = defineMessages({
 		},
 		failure: {
 			reviewerSession: (reason: string) => `${enReviewerBroken}\n\nreviewer session error: ${reason}`,
-			cannotReadSession: (reason: string) => `Cannot read the session file: ${reason}`,
-			badJsonLine: (line: number) => `session line ${line} is not valid JSON`,
 		},
 		outcome: {
 			error: "Review aborted by a failure",

@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.21.0] - 2026-12-22
+
+### Added
+
+- The recommended config has an `auditor` role. Before a high-risk change is merged, the commander sends it to a sub-agent that took no part in writing it, names the commits, the rules the change must uphold and the outcomes it fears most, and asks for every defect as a failing test. Only what the project's existing usage would run into has to change before merging, however rarely if it loses data; the rest is listed. After the fix, the same reviewer checks only the added commits. Existing configs are not changed: add the role yourself, or the commander picks the closest one.
+
+### Changed
+
+- The commander may give unrelated jobs to one sub-agent each, not only the pieces of a single job. Its instructions to a sub-agent now say what counts as done and which skills or project documents to read first.
+- `/fire-review` tells the reviewers that everything the task changed is under review: all commits on the branch plus uncommitted changes. Before, reviewers of a long session often looked at the latest commit only.
+
+### Removed
+
+- **Breaking:** the commander no longer runs `/fire-review` on its own. The `self_review` tool and the `review` and `ack` actions of `subagents` are gone, and so is the `review` flag on `start` and `send`. `/fire-review` and the check at the end of `/goal` work as before, in the main session only. Sub-agents left under review or waiting to resume a review when you upgrade become idle, and the commander is told they were interrupted. Reviews already in old sessions still display.
+- `firecode:subagents` no longer reports the states `review` and `rejected`.
+
 ## [1.20.0] - 2026-12-12
 
 ### Added
@@ -463,7 +479,10 @@ First stable release. npm is the only public distribution channel.
 - Watcher: one failed delivery drops that message only instead of disabling the watcher.
 - Fixed the OSC 133 marker landing mid-line after the user-message bar, and click-anchor drift when content fit on one screen.
 
-[Unreleased]: https://github.com/Suge8/firecode/compare/v1.18.0...HEAD
+[Unreleased]: https://github.com/Suge8/firecode/compare/v1.21.0...HEAD
+[1.21.0]: https://github.com/Suge8/firecode/compare/v1.20.0...v1.21.0
+[1.20.0]: https://github.com/Suge8/firecode/compare/v1.19.0...v1.20.0
+[1.19.0]: https://github.com/Suge8/firecode/compare/v1.18.0...v1.19.0
 [1.18.0]: https://github.com/Suge8/firecode/compare/v1.17.0...v1.18.0
 [1.17.0]: https://github.com/Suge8/firecode/compare/v1.16.0...v1.17.0
 [1.16.0]: https://github.com/Suge8/firecode/compare/v1.15.0...v1.16.0

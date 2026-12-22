@@ -49,6 +49,15 @@ test("格式不合法的档案明确失败，不当作空池", async () => {
 	}
 });
 
+test("载入时在跑的票回到空闲并等着提醒指挥官；1.20 及以前在审、暂停待续审的票同样处理，不自动续跑，审查义务丢掉", async () => {
+	const resume = { at: 1, reason: "429" };
+	await seed([worker, { ...other, status: "reviewing", reviewNeeded: true }, { ...worker, name: "worker-3", sessionPath: "/tmp/subagents/worker-3.jsonl", launch: 4, status: "idle", reviewNeeded: true, resume: { ...resume, review: true } }]);
+	const { workers } = new MasterStore(path);
+	expect(workers.map(({ name, status, reloadInterrupted, resume }) => ({ name, status, reloadInterrupted, resume })))
+		.toEqual([worker.name, other.name, "worker-3"].map((name) => ({ name, status: "idle", reloadInterrupted: true, resume: undefined })));
+	expect(JSON.stringify(workers)).not.toContain("reviewNeeded");
+});
+
 test("每次变更以 0600 原子覆盖唯一状态文件；池变空（删最后一票、载入空池）就删文件", async () => {
 	await seed([]);
 	expect(await exists(path)).toBe(true);

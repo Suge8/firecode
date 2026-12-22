@@ -61,6 +61,7 @@ export const msg = defineMessages({
 		},
 		today: (date: string) => `今天是 ${date}。`,
 		envelope: {
+			/** verdict、finalReply、advice 只在 1.20 及以前的会话里：那时子代理的审查结局也是 Master 事件。 */
 			sections: { reply: "回复：", error: "错误：", verdict: "结论：", finalReply: "最终回复：", advice: "顾问意见：" },
 			elapsed: "耗时：",
 			thisRun: "本次运行",

@@ -151,16 +151,10 @@ function makePi(sessionManager: MockSessionManager) {
 	return { pi: fake.pi, registered };
 }
 
-/** Master 读到的审查判定（经会话文件）。 */
+/** /goal 读到的审查判定：会话里最近一条审查存档的结局。 */
 async function outcomeOf(sessionManager: MockSessionManager) {
-	const outcome = (await loadFirecodeModule("review/outcome.js")) as typeof import("../review/outcome.js");
-	const sessionPath = join(tmpdir(), `review-outcome-${randomUUID()}.jsonl`);
-	await writeFile(sessionPath, sessionManager.entries.map((entry) => JSON.stringify(entry)).join("\n"));
-	try {
-		return outcome.readReviewOutcome(sessionPath);
-	} finally {
-		await rm(sessionPath, { force: true });
-	}
+	const { outcomeOfEntry } = (await loadFirecodeModule("review/outcome.js")) as typeof import("../review/outcome.js");
+	return outcomeOfEntry(sessionManager.entries.findLast((entry) => outcomeOfEntry(entry)));
 }
 
 /** 所有审查者都给出同一个结论。 */
@@ -235,7 +229,7 @@ describe("/fire-review", () => {
 		expect(sessionManager.entries).toContainEqual(expect.objectContaining({ customType: "firecode-review-refusal" }));
 	});
 
-	test("a passing review hands the executor a summary turn and ends as passed for the Master; firecode:waiting reports the review until the summary turn settles", async () => {
+	test("a passing review hands the executor a summary turn and ends as passed; firecode:waiting reports the review until the summary turn settles", async () => {
 		const { registerReview, readCheckpoint } = await loadReviewWithVerdict(PASS_VERDICT);
 		const sessionManager = makeSessionManager();
 		const { pi, registered } = makePi(sessionManager);
@@ -253,7 +247,7 @@ describe("/fire-review", () => {
 		expect(timeline).toEqual(["waiting:review"]);
 		await registered.fire("agent_settled", { aborted: false }, ctx);
 		await until(() => readCheckpoint({ sessionManager })?.phase === "settled");
-		expect(await outcomeOf(sessionManager)).toMatchObject({ status: "passed", rounds: 1 });
+		expect(await outcomeOf(sessionManager)).toEqual({ status: "passed" });
 		// 占用在总结回合落定时才放：null 与歇下边沿同一时刻，中间没有“回合不在跑、也不在等”的空档。
 		expect(timeline).toEqual(["waiting:review", "waiting:null", "settled"]);
 		expect(ctx.editors.length).toBeGreaterThan(0);
@@ -296,13 +290,13 @@ describe("/fire-review", () => {
 		await startTurn(registered, ctx);
 		await registered.fire("agent_settled", { aborted: false }, ctx);
 		await until(() => readCheckpoint({ sessionManager })?.phase === "settled");
-		expect(await outcomeOf(sessionManager)).toMatchObject({ status: "passed", rounds: 2 });
+		expect(await outcomeOf(sessionManager)).toEqual({ status: "passed" });
 	}, 20_000);
 
 	test.each([
-		["continue", 3, undefined],
-		["stop", 2, "别修了"],
-	])("repeated failures end as stopped for the Master: advisor says %s", async (verdict, rounds, advice) => {
+		["continue", 3],
+		["stop", 2],
+	])("repeated failures end as stopped: advisor says %s", async (verdict, rounds) => {
 		const { registerReview, readCheckpoint } = await loadTwoReviewers((model) => model === "test/advisor" ? `${verdict}\n别修了` : FAIL_VERDICT, ["p/one/low"]);
 		const sessionManager = makeSessionManager();
 		const { pi, registered } = makePi(sessionManager);
@@ -318,9 +312,8 @@ describe("/fire-review", () => {
 		await startTurn(registered, ctx);
 		await registered.fire("agent_settled", { aborted: false }, ctx);
 		await until(() => readCheckpoint({ sessionManager })?.phase === "settled");
-		const result = await outcomeOf(sessionManager);
-		expect(result).toMatchObject({ status: "stopped", rounds });
-		expect((result as { advisorAdvice?: string }).advisorAdvice).toBe(advice);
+		expect(await outcomeOf(sessionManager)).toEqual({ status: "stopped" });
+		expect(readCheckpoint({ sessionManager })?.history).toHaveLength(rounds);
 	}, 20_000);
 
 	test("an unavailable advisor is skipped and the repair carries on", async () => {
@@ -425,7 +418,7 @@ describe("/fire-review", () => {
 		expect(registered.delivered).toHaveLength(0);
 	});
 
-	test("cancelling during the repair turn is reported to the Master as cancelled, not as rounds exhausted", async () => {
+	test("cancelling during the repair turn ends as cancelled, not as rounds exhausted", async () => {
 		const { registerReview, readCheckpoint } = await loadReviewWithVerdict(FAIL_VERDICT);
 		const sessionManager = makeSessionManager();
 		const { pi, registered } = makePi(sessionManager);
@@ -437,7 +430,7 @@ describe("/fire-review", () => {
 		await startTurn(registered, ctx);
 		await registered.fire("agent_settled", { aborted: true }, ctx);
 		expect(readCheckpoint({ sessionManager })?.phase).toBe("settled");
-		expect(await outcomeOf(sessionManager)).toMatchObject({ status: "cancelled", rounds: 1 });
+		expect(await outcomeOf(sessionManager)).toEqual({ status: "cancelled" });
 	}, 20_000);
 
 	test("while the executor is still streaming nothing is sent; once it settles the review starts", async () => {
@@ -585,9 +578,7 @@ describe("multi-reviewer verdicts and degraded paths", () => {
 		await fireReview(registered).handler("", ctx);
 		await until(() => readCheckpoint({ sessionManager })?.phase === "settled");
 		expect(registered.delivered).toEqual([]);
-		const result = await outcomeOf(sessionManager);
-		expect(result.status).toBe("failed");
-		expect((result as { reason: string }).reason).toContain("expired/sol");
+		expect(await outcomeOf(sessionManager)).toMatchObject({ status: "failed", reason: expect.stringContaining("expired/sol") });
 		expect(registered.sent.some((message) => message.content.includes("审查通过"))).toBe(false);
 	}, 20_000);
 
