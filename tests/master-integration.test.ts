@@ -5,6 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { stripVTControlCharacters } from "node:util";
 import { dirname, join } from "node:path";
 import { fakePi } from "./fake-pi.ts";
+import type { WorkerView } from "../master/worker-view.ts";
 import type { Timing } from "../timing.ts";
 import { installFaux } from "./faux-host.ts";
 import { until } from "./until.ts";
@@ -18,6 +19,7 @@ import {
 } from "./loader.ts";
 
 const { fauxAssistantMessage, fauxToolCall } = await import(PI_AI_COMPAT_URL) as any;
+const { KeybindingsManager } = await import(new URL("./core/keybindings.ts", PI_CODING_AGENT_URL).href);
 const TEST_ROLES = {
 	工程师: { model: "test/worker/medium", use: "测试" },
 	设计师: { model: "test/worker-2/high", use: "切换测试" },
@@ -33,7 +35,6 @@ afterEach(async () => {
 	stopSentenceBreaks?.();
 	stopSentenceBreaks = undefined;
 	setSystemTime();
-	delete (globalThis as any).__masterActive;
 	delete (globalThis as any).__pool;
 	faux?.unregister();
 	faux = undefined;
@@ -505,22 +506,22 @@ test("视图里直接派的运行落定后：事件注明视图来源并带原�
 	const harness = await setup();
 	harness.idle = true;
 	faux.setResponses([fauxAssistantMessage("初始完成"), fauxAssistantMessage("按你说的改好了")]);
-	let delivered = new Promise<void>((resolve) => { harness.onMessage = () => resolve(); });
 	await harness.execute({ action: "start", worker: "viewed", prompt: "初始化", role: "工程师" });
-	await delivered;
-	await Bun.sleep(20);
-	const wakes = harness.turns.length;
+	await until(() => harness.turns.length === 1 && harness.idle);
 
-	delivered = new Promise<void>((resolve) => { harness.onMessage = () => resolve(); });
-	await harness.viewSend("viewed", "把标题改短");
-	await delivered;
+	harness.clickActivity("已完成");
+	harness.clickActivity("viewed");
+	const view = harness.workerView!;
+	for (const key of "把标题改短\r") view.handleInput(key);
+	await until(() => harness.messages.length === 2);
+	view.handleInput("\x1b");
 	const { message, options } = harness.messages.at(-1);
 	expect(message.content).toContain("你在子代理视图里直接派的");
 	expect(message.content).toContain("你说：把标题改短");
 	expect(message.content).toContain("按你说的改好了");
 	expect(options).toEqual({ triggerTurn: false });
-	await Bun.sleep(20);
-	expect(harness.turns).toHaveLength(wakes);
+	expect(harness.idle).toBe(true);
+	expect(harness.turns).toHaveLength(1);
 });
 
 test("会话重载时在跑的子代理：恢复后指挥官收到一次提醒，ack 后不再来", async () => {
@@ -1093,7 +1094,7 @@ async function setup(activate = true, options: {
 	}
 	process.env.PI_CODING_AGENT_DIR = agentDir;
 	faux = await installFaux(agentDir, ["test/worker", "test/worker-2", "test/thinker", "test/reviewer", "test/advisor", "test/summary", "nokey/model"], ["nokey"], {}, ["test/thinker"]);
-	const { SessionManager } = await import(PI_CODING_AGENT_URL) as any;
+	const { SessionManager, initTheme } = await import(PI_CODING_AGENT_URL) as any;
 	const spawnModule = await loadFirecodeModule("spawn.js");
 	// 测试默认立即唤醒指挥官、让事件重试远在测试之外；用例按需缩短别的等待。
 	const pool = new (spawnModule as any).InProcessSessionPool({ timing: { wakeQuietMs: 0, eventRetryMs: 3_600_000, ...options.timing } });
@@ -1109,16 +1110,6 @@ async function setup(activate = true, options: {
 		}),
 	};
 	const module = await loadFirecodeModule("master/index.js", moduleOptions) as any;
-	// 全过程视图补话直接调 send(active, …, "view")；运行时对象只在注册闭包里，这里在 render 上截一份引用（只在测试副本里，幂等）。
-	const [{ MasterRuntime }, { commands: actionCommands }] = await Promise.all([
-		loadFirecodeModule("master/runtime.js", moduleOptions),
-		loadFirecodeModule("master/actions.js", moduleOptions),
-	]) as any[];
-	if (!MasterRuntime.prototype.capturesActive) {
-		const render = MasterRuntime.prototype.render;
-		MasterRuntime.prototype.render = function (this: unknown) { (globalThis as any).__masterActive = this; return render.call(this); };
-		MasterRuntime.prototype.capturesActive = true;
-	}
 	(globalThis as any).__pool = pool;
 	const fake = fakePi();
 	const { commands, tools, sent: messages, appended, emitted } = fake;
@@ -1193,12 +1184,20 @@ async function setup(activate = true, options: {
 		idle = true;
 		await fake.fire("agent_settled", {}, ctx);
 	};
+	const tui = { requestRender() {}, terminal: { rows: 24 } };
+	const theme = {
+		fg: (_color: string, text: string) => text,
+		bg: (_color: string, text: string) => text,
+		bold: (text: string) => text,
+	};
+	type CreateView = (terminal: typeof tui, colors: typeof theme, keys: InstanceType<typeof KeybindingsManager>, done: () => void) => WorkerView;
+	let workerView: WorkerView | undefined;
 	const widgets = new Map<string, any>();
 	const components = new Map<any, any>();
 	const activityList = () => {
 		const factory = [...widgets.values()][0];
 		if (!factory) return undefined;
-		if (!components.has(factory)) components.set(factory, factory({ requestRender() {}, terminal: { rows: 24 } }, ctx.ui.theme));
+		if (!components.has(factory)) components.set(factory, factory(tui, theme));
 		return components.get(factory);
 	};
 	const sessionId = crypto.randomUUID();
@@ -1220,12 +1219,16 @@ async function setup(activate = true, options: {
 			confirm: async (title: string, message: string) => { confirmations.push([title, message]); return options.confirmAnswer === true; },
 			setStatus: () => {},
 			setWidget: (key: string, factory: any) => { if (factory) widgets.set(key, factory); else widgets.delete(key); },
+			custom: (create: CreateView) => new Promise<void>((resolve) => {
+				initTheme("dark");
+				workerView = create(tui, theme, new KeybindingsManager(), () => {
+					workerView?.dispose();
+					workerView = undefined;
+					resolve();
+				});
+			}),
 			getToolsExpanded: () => false,
-			theme: {
-				fg: (_color: string, text: string) => text,
-				bg: (_color: string, text: string) => text,
-				bold: (text: string) => text,
-			},
+			theme,
 		},
 	};
 	// 与入口一致：会话进行中的状态机先于 Master 安装（入口最先注册轮记录器），Master 才拉得到起点。
@@ -1250,6 +1253,7 @@ async function setup(activate = true, options: {
 		/** 输入框上方活动列表当前的纯文本行（与宿主一致：组件只建一次，点击状态保留）。 */
 		activity: () => activityList()?.render(80).map((line: string) => stripVTControlCharacters(line)) as string[] ?? [],
 		set onMessage(value: (() => void) | undefined) { onMessage = value; },
+		get idle() { return idle; },
 		set idle(value: boolean) { idle = value; },
 		/** 歇透时的投递已让宿主置忙、回合尚未 agent_start。 */
 		turnRequested: turnRequested.promise,
@@ -1261,7 +1265,11 @@ async function setup(activate = true, options: {
 		emit: (name: string, event: any) => fake.fire(name, event, ctx),
 		agentDir,
 		systemPrompt: (initial: string) => fake.systemPrompt(initial, ctx),
-		viewSend: (worker: string, prompt: string) => actionCommands.send((globalThis as any).__masterActive, worker, { prompt }, "view"),
+		clickActivity(label: string) {
+			const y = this.activity().findIndex((line) => line.includes(label));
+			activityList().handleMouse({ type: "click", button: "left", y });
+		},
+		get workerView() { return workerView; },
 		list: () => tools.get("subagents_list").execute("list", {}, undefined, undefined, ctx),
 		execute: (params: Record<string, unknown>) => tools.get("subagents").execute("call", params, undefined, undefined, ctx),
 	};
