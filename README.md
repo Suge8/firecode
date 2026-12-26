@@ -28,6 +28,7 @@
 - **Works out of the box.** The recommended config is written on first launch; swap in the models you are logged in to. The UI and the prompts follow your system language.
 - **Sub-agents under control.** Run them in parallel, give each role an ordered model chain, switch automatically on failure, step in any time.
 - **Hands-off review.** One command starts a review; what is worth fixing is sent back and reviewed again until it passes. You see how each review ended.
+- **Checks itself before handing back.** Before a session stops, it finishes whatever it still can, leaves you only what needs your call, and ends with one reply that makes sense without the rest.
 - **An ultra-light core.** Built the Pi way: minimal, so your context stays lean.
 - **Low visual load.** Focus on the results that matter. Everything in between folds away until you open it.
 

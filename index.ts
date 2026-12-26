@@ -1,6 +1,6 @@
 /**
  * FireCode：个人 pi 定制层——启动横幅、状态栏、工具行渲染、预设、会话命名，
- * Claude 订阅适配、OpenAI 请求层、对抗审查、按需 Master 与 /goal。各功能可在 config.jsonc 的 features 里单独关闭。
+ * Claude 订阅适配、OpenAI 请求层、对抗审查、按需 Master、/goal 与收尾自查。各功能可在 config.jsonc 的 features 里单独关闭。
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { CONFIG_PATH, seedConfig } from "./config-file.js";
@@ -11,6 +11,7 @@ import { registerClaudeFiles } from "./provider/claude-files.js";
 import { registerClaudeSub } from "./provider/claude-sub.js";
 import { registerOpenAINative } from "./provider/openai-native/index.js";
 import { registerBackground } from "./background/index.js";
+import { registerClosing } from "./closing/index.js";
 import { registerHerdrProjection } from "./session/herdr-projection.js";
 import { registerStats } from "./session/stats.js";
 import { registerStatusBar } from "./statusbar/index.js";
@@ -27,7 +28,7 @@ import { registerSleepGuard } from "./sleep-guard.js";
 import { registerTruncatedWriteGuard } from "./truncated-write.js";
 import { registerToday } from "./today.js";
 
-type SimpleFeature = Exclude<Feature, "review" | "master" | "openaiNative" | "goal">;
+type SimpleFeature = Exclude<Feature, "review" | "master" | "openaiNative" | "goal" | "closing">;
 
 const REGISTRARS: Record<SimpleFeature, (pi: ExtensionAPI) => void> = {
 	header: registerHeader,
@@ -73,7 +74,7 @@ export function registerFirecode(
 		if (config.features[feature] === false || (subsession && MAIN_ONLY.has(feature))) continue;
 		register(pi);
 	}
-	// 子会话到此为止：不带 Master 本体（只注册 checkout 守卫）、/goal 与审查。级联抑制是代码规则，不靠进程环境；配置问题由主会话报。
+	// 子会话到此为止：不带 Master 本体（只注册 checkout 守卫）、/goal、收尾自查与审查。级联抑制是代码规则，不靠进程环境；配置问题由主会话报。
 	if (subsession) {
 		if (config.features.master !== false) registerWorkerGuard(pi);
 		// 1.20 及以前子代理会话里也跑审查：打开它的全过程视图时，留下的结果卡照旧渲染。
@@ -86,6 +87,8 @@ export function registerFirecode(
 	const goal = config.features.goal !== false && config.goal
 		? registerGoal(pi, reviewEnabled ? (objective, ctx) => startReview(objective, ctx, true) : undefined)
 		: undefined;
+	// 在 /goal 之后：它看先注册的有没有接手这次停下。
+	if (config.features.closing !== false) registerClosing(pi);
 	// herdr 投影没有开关：herdr 之外自我禁用。
 	registerHerdrProjection(pi);
 	// 历史卡渲染与 checkpoint 收口不受 feature 开关控制；开关只控制命令和执行循环。
