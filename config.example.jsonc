@@ -14,7 +14,10 @@
 		"openaiNative": true,
 		"review": true,
 		"master": true,
-		"goal": true
+		"goal": true,
+		// Before a session that used tools stops, it checks once more for anything it can still finish itself, carries on if there is,
+		// and otherwise writes one reply you can act on without having read the rest. At most three checks each time, each one more request.
+		"closing": true
 	},
 
 	"keys": {

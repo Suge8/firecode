@@ -98,6 +98,7 @@ export const FEATURES = [
 	"review",
 	"master",
 	"goal",
+	"closing",
 ] as const;
 
 export type Feature = (typeof FEATURES)[number];

@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { FIRECODE_DIR } from "./loader.ts";
 
-const PROMPT_DIRS = ["master/prompts", "review/prompts", "background/prompts", "goal/prompts"];
 const transpiler = new Bun.Transpiler({ loader: "js" });
 
 function run(command: string[]): string {
@@ -34,8 +33,8 @@ test("npm pack ships every extension entry, prompt and the config template", asy
 
 	const entries = (manifest.pi.extensions as string[]).map((entry) => entry.replace(/^\.\//, ""));
 	expect(entries.filter((entry) => !packed.includes(entry))).toEqual([]);
-	const prompts = PROMPT_DIRS.flatMap((dir) => readdirSync(join(FIRECODE_DIR, dir)).map((name) => `dist/${dir}/${name}`));
-	expect(prompts.filter((path) => !packed.includes(path))).toEqual([]);
+	const prompts = [...new Bun.Glob("*/prompts/*.md").scanSync({ cwd: FIRECODE_DIR })].filter((path) => !path.startsWith("dist/"));
+	expect(prompts.filter((path) => !packed.includes(`dist/${path}`))).toEqual([]);
 	// 首次启动播种模板：打包后 config.ts 在 dist 里按自身位置找模板。
 	expect(packed).toContain("dist/config.example.jsonc");
 });

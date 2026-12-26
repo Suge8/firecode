@@ -9,7 +9,6 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const DIST = join(ROOT, "dist");
-const PROMPT_DIRS = ["master/prompts", "review/prompts", "background/prompts", "goal/prompts"];
 
 await rm(DIST, { recursive: true, force: true });
 
@@ -39,4 +38,4 @@ if (!result.success) {
 	process.exit(1);
 }
 await cp(join(ROOT, "config.example.jsonc"), join(DIST, "config.example.jsonc"));
-for (const dir of PROMPT_DIRS) await cp(join(ROOT, dir), join(DIST, dir), { recursive: true });
+for (const file of new Bun.Glob("*/prompts/*.md").scanSync({ cwd: ROOT })) await cp(join(ROOT, file), join(DIST, file));
