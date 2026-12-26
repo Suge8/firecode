@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Closing check: when a round that used tools is about to stop, the session first looks for anything it can still finish itself (unverified claims, leftovers, choices it already has a recommendation for and can undo) and carries on. What only you can decide stays with you: how the interface looks, product features, money, deleting data, public releases, your own accounts and devices. When nothing is left, it writes one reply that can be read without the earlier ones. At most three checks each time the session is woken up, each one more request on the cached context. It does not run in print and JSON mode, in sub-agents, or while a goal, sub-agent or review is still in progress. On by default; turn it off with `"features": { "closing": false }`.
 
+- A bash command that sets no `timeout` now stops after 45 minutes and hands its output so far back to the model, in the main session, in sub-agents and in bash calls inside codemode scripts. Pi waits forever by default, so a stuck command (a search over the whole disk, a wait for something that never comes) used to hold the session until someone noticed. A command that sets its own `timeout` keeps it, however long.
+
 ### Changed
 
 - The commander keeps a sub-agent after using its result, so a follow-up question goes back to the one that already has the context. It removes old ones when you move on to an unrelated task. Before, it removed them as soon as it had answered, and a follow-up often started a new one from scratch.

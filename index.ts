@@ -24,7 +24,7 @@ import { registerMaster } from "./master/index.js";
 import { InProcessSessionPool, loadingSubsession } from "./spawn.js";
 import { registerRoundRecorder } from "./round.js";
 import { registerSiblingRead } from "./sibling-read.js";
-import { registerSleepGuard } from "./sleep-guard.js";
+import { registerWaitGuard } from "./wait-guard.js";
 import { registerTruncatedWriteGuard } from "./truncated-write.js";
 import { registerToday } from "./today.js";
 
@@ -65,7 +65,7 @@ export function registerFirecode(
 	// - review 注册在最后（见下）：总结回合 agent_settled 时忙闲状态机先把回合置为不在跑，审查再放占用，firecode:waiting 的先后保证靠它。
 	registerRoundRecorder(pi);
 	registerTruncatedWriteGuard(pi);
-	registerSleepGuard(pi);
+	registerWaitGuard(pi);
 	registerSiblingRead(pi);
 	registerToday(pi);
 	// 关闭请求选项也不能让已有原生检查点静默丢失历史。压缩钩子只有一个：原生先决定，不接时交给后台模型链。

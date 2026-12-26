@@ -7,6 +7,7 @@ pi 扩展。入口 `index.ts` 按 `config.features` 逐个调 `registerX(pi)`；
 - 改 `master/`：先读 [master/AGENTS.md](master/AGENTS.md)。
 - 改 README 的标语或两张表、改官网：[site/AGENTS.md](site/AGENTS.md)。
 - 改指挥官的委派条款：[evals/delegation/README.md](evals/delegation/README.md)。
+- 改收尾自查的规则（`closing/prompts/`）：[evals/closing/replay.ts](evals/closing/replay.ts) 的头注释。
 - 写文案、起名：[WORDS.md](WORDS.md)。
 
 ## 约束

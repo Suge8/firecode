@@ -18,7 +18,7 @@ afterEach(async () => {
 
 /** 真实 SDK 会话：faux 模型依次发出 calls 里的工具调用，返回每次调用的工具结果文本。 */
 async function run(subsession: boolean, calls: [string, Record<string, unknown>][]) {
-	directory = await mkdtemp(join(tmpdir(), "firecode-sleep-guard-"));
+	directory = await mkdtemp(join(tmpdir(), "firecode-wait-guard-"));
 	const cwd = join(directory, "project");
 	const agentDir = join(directory, "agent");
 	await mkdir(cwd);
