@@ -83,14 +83,6 @@ test("动过工具的一轮停下前自查：又做了事就再查一次，没�
 	expect(requests[7].last).toContain("firecode_closing");
 }, 20_000);
 
-test("每次自查都又动了工具：三次为止", async () => {
-	const { session, requests } = await setup((index) => (index % 2 ? say("又做了一点") : work()));
-	await session.prompt("做这件事");
-	await session.waitForIdle();
-	expect(requests.filter(({ last }) => last.includes("firecode_closing"))).toHaveLength(3);
-	expect(requests).toHaveLength(8);
-}, 20_000);
-
 test("不该自查的：只说话没动工具、一次性运行、出错的回合；目标进行中只有目标自己续跑", async () => {
 	const talk = await setup(() => say("这个按钮在右上角"));
 	await talk.session.prompt("按钮在哪");
@@ -117,18 +109,20 @@ test("不该自查的：只说话没动工具、一次性运行、出错的回�
 	expect(goal.requests[2].last).toContain("继续朝目标推进");
 }, 30_000);
 
-test("用户新设 /goal 后自查次数重新计算", async () => {
+test("每次自查都又动了工具：三次为止；用户新设 /goal 后重新算起", async () => {
 	const { session, requests, errors } = await setup((index) => index === 8
 		? fauxAssistantMessage(fauxToolCall("goal_complete", {}), { stopReason: "toolUse" })
 		: index < 8 && index % 2 === 0 ? work() : say("完成"), { features: ["closing", "goal"] });
+	const checks = (from = 0) => requests.slice(from).filter(({ last }) => last.includes("firecode_closing"));
 	await session.prompt("改第一处");
 	await session.waitForIdle();
 	expect(requests).toHaveLength(8);
+	expect(checks()).toHaveLength(3);
 	await session.prompt("/goal 改第二处");
 	await until(() => requests.length >= 10);
 	await session.waitForIdle();
 	expect(errors).toEqual([]);
-	expect(requests.slice(8).filter(({ last }) => last.includes("firecode_closing"))).toHaveLength(1);
+	expect(checks(8)).toHaveLength(1);
 }, 20_000);
 
 test("用户取消排队中的目标验收，暂停前不插入自查", async () => {
