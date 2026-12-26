@@ -88,7 +88,7 @@ export function registerFirecode(
 		? registerGoal(pi, reviewEnabled ? (objective, ctx) => startReview(objective, ctx, true) : undefined)
 		: undefined;
 	// 在 /goal 之后：它看先注册的有没有接手这次停下。
-	if (config.features.closing !== false) registerClosing(pi);
+	if (config.features.closing !== false) registerClosing(pi, goal?.live ?? (() => false));
 	// herdr 投影没有开关：herdr 之外自我禁用。
 	registerHerdrProjection(pi);
 	// 历史卡渲染与 checkpoint 收口不受 feature 开关控制；开关只控制命令和执行循环。

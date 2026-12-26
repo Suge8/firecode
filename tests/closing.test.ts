@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { installFaux } from "./faux-host.ts";
-import { featuresOnly, firecodeModulePath, loadFirecodeModule, PI_AI_COMPAT_URL, PI_AI_URL, PI_CODING_AGENT_URL } from "./loader.ts";
+import { TEST_REVIEW_CONFIG, featuresOnly, firecodeModulePath, loadFirecodeModule, PI_AI_COMPAT_URL, PI_AI_URL, PI_CODING_AGENT_URL } from "./loader.ts";
 import { until } from "./until.ts";
 
 const { fauxAssistantMessage, fauxToolCall } = await import(PI_AI_COMPAT_URL) as any;
@@ -35,7 +35,7 @@ async function setup(answer: (index: number) => unknown, { mode = "rpc", feature
 	faux.setResponses(Array.from({ length: 20 }, () => (context: any) =>
 		answer(requests.push({ system: getCurrentSystemPrompt(context.messages) ?? "", last: JSON.stringify(context.messages.at(-1)) }) - 1)));
 
-	const options = { configJsonc: JSON.stringify({ features: await featuresOnly(...features) }) };
+	const options = { configJsonc: JSON.stringify({ review: TEST_REVIEW_CONFIG, features: await featuresOnly(...features) }) };
 	const { registerFirecode } = await loadFirecodeModule("index.ts", options) as any;
 	const { InProcessSessionPool } = await import(await firecodeModulePath("spawn.ts", options)) as any;
 	const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: false });
@@ -116,3 +116,31 @@ test("不该自查的：只说话没动工具、一次性运行、出错的回�
 	expect(goal.requests.map(({ last }) => last.includes("firecode_closing"))).toEqual([false, false, false, false, true]);
 	expect(goal.requests[2].last).toContain("继续朝目标推进");
 }, 30_000);
+
+test("用户新设 /goal 后自查次数重新计算", async () => {
+	const { session, requests, errors } = await setup((index) => index === 8
+		? fauxAssistantMessage(fauxToolCall("goal_complete", {}), { stopReason: "toolUse" })
+		: index < 8 && index % 2 === 0 ? work() : say("完成"), { features: ["closing", "goal"] });
+	await session.prompt("改第一处");
+	await session.waitForIdle();
+	expect(requests).toHaveLength(8);
+	await session.prompt("/goal 改第二处");
+	await until(() => requests.length >= 10);
+	await session.waitForIdle();
+	expect(errors).toEqual([]);
+	expect(requests.slice(8).filter(({ last }) => last.includes("firecode_closing"))).toHaveLength(1);
+}, 20_000);
+
+test("用户取消排队中的目标验收，暂停前不插入自查", async () => {
+	const { session, requests, branch, errors } = await setup(async (index) => {
+		if (!index) return fauxAssistantMessage(fauxToolCall("goal_complete", {}), { stopReason: "toolUse" });
+		if (index === 1) await session.prompt("/fire-review --cancel");
+		return say("交付说明");
+	}, { features: ["closing", "goal", "review"] });
+	await session.prompt("/goal 改完验收");
+	await until(() => requests.length >= 2);
+	await session.waitForIdle();
+	expect(errors).toEqual([]);
+	expect(branch().filter((entry: any) => entry.customType === "firecode-goal").map((entry: any) => entry.data.status)).toEqual(["active", "verifying", "paused"]);
+	expect(requests.filter(({ last }) => last.includes("firecode_closing"))).toHaveLength(0);
+}, 20_000);

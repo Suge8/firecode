@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
-- Closing check: when a round that used tools is about to stop, the session first looks for anything it can still finish itself (unverified claims, leftovers, choices it already has a recommendation for and can undo) and carries on. What only you can decide stays with you: how the interface looks, product features, money, deleting data, public releases, your own accounts and devices. When nothing is left, it writes one reply that can be read without the earlier ones. At most three checks per message, each one more request on the cached context. It does not run in print and JSON mode, in sub-agents, or while a goal, sub-agent or review is still in progress. On by default; turn it off with `"features": { "closing": false }`.
+- Closing check: when a round that used tools is about to stop, the session first looks for anything it can still finish itself (unverified claims, leftovers, choices it already has a recommendation for and can undo) and carries on. What only you can decide stays with you: how the interface looks, product features, money, deleting data, public releases, your own accounts and devices. When nothing is left, it writes one reply that can be read without the earlier ones. At most three checks each time the session is woken up, each one more request on the cached context. It does not run in print and JSON mode, in sub-agents, or while a goal, sub-agent or review is still in progress. On by default; turn it off with `"features": { "closing": false }`.
 
 ### Changed
 

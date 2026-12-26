@@ -55,10 +55,10 @@ function read(ctx: ExtensionContext): Goal | undefined {
 }
 
 /**
- * accept：review 功能开着时的验收入口。返回的 focusNote 交给 review：目标进行中开的普通审查要知道目标还没做完。
+ * accept：review 功能开着时的验收入口。返回的 focusNote 交给 review：目标进行中开的普通审查要知道目标还没做完；live 交给收尾自查。
  * 调用前提：配置里 goal 节可用（入口判过）。
  */
-export function registerGoal(pi: ExtensionAPI, accept?: Accept): { focusNote(ctx: ExtensionContext): string | undefined } {
+export function registerGoal(pi: ExtensionAPI, accept?: Accept): { focusNote(ctx: ExtensionContext): string | undefined; live(ctx: ExtensionContext): boolean } {
 	const config = loadConfig().config.goal!;
 	const gate = config.review ? accept : undefined;
 	/** 还没写进 GOAL_ENTRY 的 token 与“这个回合调过工具”。 */
@@ -275,5 +275,6 @@ export function registerGoal(pi: ExtensionAPI, accept?: Accept): { focusNote(ctx
 			const goal = read(ctx);
 			return goal?.status === "active" || goal?.status === "paused" ? msg.inProgress(closed(goal.objective)) : undefined;
 		},
+		live: (ctx) => live(read(ctx)),
 	};
 }
